@@ -3,3 +3,7 @@
 /result
 .direnv/
 .claude/
+# renode-test output
+/firmware/log.html
+/firmware/report.html
+/firmware/robot_output.xml

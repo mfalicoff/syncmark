@@ -147,6 +147,10 @@ async fn main(spawner: Spawner) {
     // --- Restore the bookmark --------------------------------------------------------------
     let mut storage = Storage::new(flash);
     let header = storage.load_header().await;
+    let bond = storage.load_bond().await;
+    info!("paired phone: {}", if bond.is_some() { "yes" } else { "none" });
+    #[cfg(feature = "sim")]
+    let _ = bond;
     static BOOKMARK: StaticCell<SharedBookmark> = StaticCell::new();
     let bookmark: &'static SharedBookmark = BOOKMARK.init_with(|| {
         Mutex::new(match &header {
@@ -205,7 +209,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap(app::task(bookmark, storage, battery), "spawn app"));
 
     #[cfg(feature = "ble")]
-    spawner.spawn(unwrap(ble::task(controller, device_address(), bookmark), "spawn ble"));
+    spawner.spawn(unwrap(ble::task(controller, device_address(), bookmark, bond), "spawn ble"));
     #[cfg(feature = "sim")]
     spawner.spawn(unwrap(sim::link_task(bookmark), "spawn link"));
 }
@@ -226,7 +230,8 @@ fn busy(pin: Input<'static>) -> display::Busy {
     sim::PolledInput(pin)
 }
 
-/// The chip's factory random address (FICR), as a static random address.
+/// The chip's factory random address (FICR), as a static random address: the same on every
+/// boot, so a bonded phone recognises the bookmark (no resolvable private addresses yet).
 #[cfg(feature = "ble")]
 fn device_address() -> [u8; 6] {
     let ficr = embassy_nrf::pac::FICR;

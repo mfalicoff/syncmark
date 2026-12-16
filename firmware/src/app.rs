@@ -4,19 +4,24 @@
 //! Sync flow (see firmware/README.md for the diagram):
 //!
 //! 1. A short Sync press asks the link task to advertise ([`SYNC_REQUEST`]).
-//! 2. When the phone has connected and subscribed, the link task sends
-//!    [`AppEvent::StartSync`]: the battery is read, `Bookmark::start_sync` closes the current
-//!    page interval and the [`SyncSession`] goes back through [`SESSION`].
+//! 2. When the bonded phone has connected, encrypted the link and subscribed, the link task
+//!    sends [`AppEvent::StartSync`]: the battery is read, `Bookmark::start_sync` closes the
+//!    current page interval and the [`SyncSession`] goes back through [`SESSION`].
 //! 3. The link task pulls frames from the session and notifies them.
 //! 4. The phone's Ack (or a failure) comes back as [`AppEvent::Control`].
+//!
+//! Pairing: Up + Down held 5 s ([`Input::Pair`]) erases the stored bond and asks the link task
+//! to advertise for pairing ([`PAIR_REQUEST`]). The link task shows the passkey through
+//! [`AppEvent::Pairing`] and hands the new bond back as [`AppEvent::Bonded`] to be saved.
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
+use syncmark_core::persist::BondRecord;
 use syncmark_core::protocol::Control;
 use syncmark_core::{Bookmark, Display, Input, Screen, SyncSession, Transmitter};
-use syncmark_display::{Link, View};
+use syncmark_display::{Link, Pairing, View};
 
 use crate::battery::Battery;
 use crate::log::{input_name, sync_name};
@@ -33,15 +38,24 @@ pub enum AppEvent {
     Input(Input),
     /// The radio's state changed.
     Link(Link),
-    /// The phone is connected and subscribed: start the sync and reply on [`SESSION`].
+    /// The phone is connected, authorized and subscribed: start the sync and reply on
+    /// [`SESSION`].
     StartSync,
     /// The phone's answer (or `SyncFailed` when the link gave up).
     Control(Control),
+    /// Show the pairing screen (`None`: back to the page).
+    Pairing(Option<Pairing>),
+    /// A phone paired (authenticated, bonding): save its keys.
+    #[cfg_attr(feature = "sim", allow(dead_code, reason = "the simulation has no radio to pair over"))]
+    Bonded(BondRecord),
 }
 
 pub static EVENTS: Channel<CriticalSectionRawMutex, AppEvent, 16> = Channel::new();
-/// Raised by a Sync press; the link task advertises.
+/// Raised by a Sync press; the link task advertises for the bonded phone.
 pub static SYNC_REQUEST: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Raised by the pairing gesture once the stored bond is erased; the link task forgets its bond
+/// and advertises for pairing.
+pub static PAIR_REQUEST: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The app's answer to [`AppEvent::StartSync`] (`None`: not now).
 pub static SESSION: Signal<CriticalSectionRawMutex, Option<SyncSession>> = Signal::new();
 
@@ -57,37 +71,71 @@ impl Transmitter for Unused {
     }
 }
 
+/// What the screen shows besides the bookmark itself.
+#[derive(Clone, Copy)]
+struct Status {
+    link: Link,
+    battery_mv: u16,
+    pairing: Option<Pairing>,
+}
+
 #[embassy_executor::task]
 pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>, mut battery: Battery) {
-    let mut link = Link::Off;
-    let mut battery_mv = battery.read_mv().await;
-    show(&*bookmark.lock().await, link, battery_mv);
+    let mut status = Status { link: Link::Off, battery_mv: battery.read_mv().await, pairing: None };
+    show(&*bookmark.lock().await, status);
 
     loop {
         let input = match EVENTS.receive().await {
             AppEvent::Input(Input::Sync) => {
-                if link == Link::Off {
+                if status.link == Link::Off {
                     info!("sync requested");
+                    status.pairing = None;
                     SYNC_REQUEST.signal(());
                 }
                 continue;
             }
-            AppEvent::Input(input) => input,
+            AppEvent::Input(Input::Pair) => {
+                if status.link == Link::Off {
+                    storage.clear_bond().await;
+                    info!("pair: bond cleared, pairing mode");
+                    PAIR_REQUEST.signal(());
+                } else {
+                    info!("pair: ignored while the radio is busy");
+                }
+                continue;
+            }
+            AppEvent::Input(input) => {
+                // Any button outside a sync puts the page back on screen.
+                if status.link == Link::Off {
+                    status.pairing = None;
+                }
+                input
+            }
             AppEvent::Control(control) => control.input(),
             AppEvent::Link(new) => {
-                link = new;
-                show(&*bookmark.lock().await, link, battery_mv);
+                status.link = new;
+                show(&*bookmark.lock().await, status);
+                continue;
+            }
+            AppEvent::Pairing(pairing) => {
+                status.pairing = pairing;
+                show(&*bookmark.lock().await, status);
+                continue;
+            }
+            AppEvent::Bonded(bond) => {
+                storage.save_bond(&bond).await;
+                info!("pair: bond saved");
                 continue;
             }
             AppEvent::StartSync => {
-                battery_mv = battery.read_mv().await;
+                status.battery_mv = battery.read_mv().await;
                 let mut bm = bookmark.lock().await;
-                bm.set_battery_mv(battery_mv);
+                bm.set_battery_mv(status.battery_mv);
                 let session = bm.start_sync(clock::now_s());
-                info!("sync: {} events, battery {} mV", session.status().pending, battery_mv);
+                info!("sync: {} events, battery {} mV", session.status().pending, status.battery_mv);
                 SESSION.signal(Some(session));
                 storage.save(&bm).await;
-                show(&bm, link, battery_mv);
+                show(&bm, status);
                 continue;
             }
         };
@@ -103,11 +151,11 @@ pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>
             sync_name(screen.sync),
             screen.pending
         );
-        show(&bm, link, battery_mv);
+        show(&bm, status);
         storage.save(&bm).await;
     }
 }
 
-fn show(bookmark: &Bookmark<LOG_LEN>, link: Link, battery_mv: u16) {
-    display::VIEW.signal(View { screen: bookmark.screen(), battery_mv, link });
+fn show(bookmark: &Bookmark<LOG_LEN>, status: Status) {
+    display::VIEW.signal(View { screen: bookmark.screen(), battery_mv: status.battery_mv, link: status.link, pairing: status.pairing });
 }
