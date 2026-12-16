@@ -5,7 +5,10 @@
 //! - one **header** ([`encode_header`]): pages, slot, `page_since_s`, `resets`, `dropped`;
 //!   rewritten after every input that changes it;
 //! - a FIFO **queue of events** ([`encode_event`], 11 bytes each, the same layout as on the
-//!   wire): each page turn appends one, an Ack removes the oldest.
+//!   wire): each page turn appends one, an Ack removes the oldest;
+//! - at most one **bond** ([`encode_bond`]): the keys of the paired phone, in the same map as the
+//!   header under its own key, with its own format byte. Added in firmware 0.1 with pairing; a
+//!   flash without one (older firmware) simply has no paired phone.
 //!
 //! Rewriting the whole log (up to 45 KB) on every page turn would wear the flash out, so the
 //! firmware writes only the difference since the last save. [`StoredLog`] works it out from the
@@ -54,6 +57,52 @@ pub fn decode_header(bytes: &[u8]) -> Option<Saved<'static>> {
         resets: bytes[i + 5],
         dropped: u16_at(i + 6),
         events: &[],
+    })
+}
+
+/// The paired phone's keys (one bond: the bookmark has a single user).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BondRecord {
+    /// The phone's identity address type (0 public, 1 random) and address, little endian.
+    pub peer_addr_kind: u8,
+    pub peer_addr: [u8; 6],
+    /// The phone's identity resolving key, if it sent one (phones use resolvable addresses).
+    pub peer_irk: Option<u128>,
+    /// LE Secure Connections long-term key.
+    pub ltk: u128,
+    /// MITM-protected (passkey) pairing.
+    pub authenticated: bool,
+}
+
+/// Bumped when the bond layout changes; an unknown bond is ignored (the phone must pair again).
+pub const BOND_FORMAT: u8 = 1;
+pub const BOND_LEN: usize = 1 + 1 + 6 + 1 + 16 + 16 + 1;
+
+pub fn encode_bond(bond: &BondRecord) -> [u8; BOND_LEN] {
+    let mut buf = [0u8; BOND_LEN];
+    buf[0] = BOND_FORMAT;
+    buf[1] = bond.peer_addr_kind;
+    buf[2..8].copy_from_slice(&bond.peer_addr);
+    buf[8] = u8::from(bond.peer_irk.is_some());
+    buf[9..25].copy_from_slice(&bond.peer_irk.unwrap_or(0).to_le_bytes());
+    buf[25..41].copy_from_slice(&bond.ltk.to_le_bytes());
+    buf[41] = u8::from(bond.authenticated);
+    buf
+}
+
+/// `None` if it is not a bond this firmware wrote.
+pub fn decode_bond(bytes: &[u8]) -> Option<BondRecord> {
+    let b: &[u8; BOND_LEN] = bytes.try_into().ok()?;
+    if b[0] != BOND_FORMAT || b[8] > 1 || b[41] > 1 {
+        return None;
+    }
+    let u128_at = |i: usize| u128::from_le_bytes(b[i..i + 16].try_into().unwrap_or([0; 16]));
+    Some(BondRecord {
+        peer_addr_kind: b[1],
+        peer_addr: [b[2], b[3], b[4], b[5], b[6], b[7]],
+        peer_irk: (b[8] == 1).then(|| u128_at(9)),
+        ltk: u128_at(25),
+        authenticated: b[41] == 1,
     })
 }
 
@@ -179,6 +228,30 @@ mod tests {
         assert_eq!((saved.pages, saved.slot), ([1, MAX_PAGE, 1, 1], 1), "out-of-range values clamped");
         bytes[0] = FORMAT + 1;
         assert_eq!(decode_header(&bytes), None);
+    }
+
+    #[test]
+    fn bond_round_trips() {
+        let bond = BondRecord {
+            peer_addr_kind: 1,
+            peer_addr: [1, 2, 3, 4, 5, 0xC6],
+            peer_irk: Some(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff),
+            ltk: u128::MAX - 7,
+            authenticated: true,
+        };
+        assert_eq!(decode_bond(&encode_bond(&bond)), Some(bond));
+        let no_irk = BondRecord { peer_irk: None, authenticated: false, ..bond };
+        assert_eq!(decode_bond(&encode_bond(&no_irk)), Some(no_irk));
+    }
+
+    #[test]
+    fn foreign_bond_is_ignored() {
+        let mut bytes = encode_bond(&BondRecord { peer_addr_kind: 0, peer_addr: [0; 6], peer_irk: None, ltk: 1, authenticated: true });
+        assert_eq!(decode_bond(&bytes[..BOND_LEN - 1]), None);
+        assert_eq!(decode_bond(&[0xff; BOND_LEN]), None, "erased flash");
+        bytes[0] = BOND_FORMAT + 1;
+        assert_eq!(decode_bond(&bytes), None);
+        assert_ne!(BOND_LEN, HEADER_LEN, "header and bond records cannot be confused");
     }
 
     #[test]

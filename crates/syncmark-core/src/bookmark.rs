@@ -30,6 +30,9 @@ pub enum Input {
     },
     /// The companion could not complete the sync; keep everything.
     SyncFailed,
+    /// Enter pairing mode (Up + Down held, see [`crate::buttons`]). The bookmark state is
+    /// unchanged; the firmware forgets its bonded phone and advertises for a new one.
+    Pair,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +214,7 @@ impl<const N: usize> Bookmark<N> {
                 self.sync = SyncStatus::Synced;
             }
             Input::SyncFailed => self.sync = SyncStatus::Failed,
+            Input::Pair => {}
         }
         display.show(&self.screen());
     }
