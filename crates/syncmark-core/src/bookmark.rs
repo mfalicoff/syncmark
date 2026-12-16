@@ -134,13 +134,20 @@ impl<const N: usize> Bookmark<N> {
     /// which the companion learns from the reset count in the next status frame.
     pub fn after_reset(saved: &Saved<'_>) -> Self {
         let mut bookmark = Self::restore(saved.pages, saved.slot, saved.page_since_s);
-        let keep = saved.events.len().min(N);
-        let skipped = saved.events.len() - keep;
-        bookmark.log[..keep].copy_from_slice(&saved.events[skipped..]);
-        bookmark.log_len = keep;
-        bookmark.dropped = saved.dropped.saturating_add(skipped as u16);
+        bookmark.dropped = saved.dropped;
         bookmark.resets = saved.resets.saturating_add(1);
+        for event in saved.events {
+            bookmark.restore_event(*event);
+        }
         bookmark
+    }
+
+    /// Append one saved event, oldest first, to a bookmark just built by [`Self::after_reset`]
+    /// from a [`Saved`] with no events. For firmware that reads its log from flash one event at a
+    /// time instead of holding a second copy in RAM. Past `N` events the oldest are dropped and
+    /// counted, as in [`Self::after_reset`].
+    pub fn restore_event(&mut self, event: PageEvent) {
+        self.push(event);
     }
 
     /// The latest time this bookmark has recorded; the clock must never run below it.
@@ -192,12 +199,10 @@ impl<const N: usize> Bookmark<N> {
                 self.sync = SyncStatus::Idle;
             }
             Input::Sync => {
-                // Count time on the current page up to now, then keep timing it from now.
-                self.close_interval(now_s);
-                self.sync = match self.send_all(now_s, link) {
-                    Ok(()) => SyncStatus::Syncing,
-                    Err(_) => SyncStatus::Failed,
-                };
+                let session = self.start_sync(now_s);
+                if session.send_all(self, protocol::EVENTS_PER_FRAME, link).is_err() {
+                    self.sync = SyncStatus::Failed;
+                }
             }
             Input::Acked { count } => {
                 self.drop_oldest(count as usize);
@@ -250,24 +255,81 @@ impl<const N: usize> Bookmark<N> {
         self.log_len -= count;
     }
 
-    fn send_all<T: Transmitter>(&self, now_s: u32, link: &mut T) -> Result<(), T::Error> {
-        let status = protocol::Status {
-            slot: self.slot,
-            pages: self.pages,
-            now_s,
-            pending: self.log_len as u16,
-            dropped: self.dropped,
-            resets: self.resets,
-            battery_mv: self.battery_mv,
-        };
+    /// Start a sync at `now_s` without sending anything: count the time on the current page up to
+    /// now (and keep timing it from now), show "syncing", and return the frames to send.
+    ///
+    /// [`Self::handle`] with [`Input::Sync`] does this and sends every frame at once. Firmware
+    /// that sends frames asynchronously (BLE notifications) calls this when the link is ready,
+    /// then pulls frames one at a time with [`SyncSession::frame`]. Redraw the display after it.
+    pub fn start_sync(&mut self, now_s: u32) -> SyncSession {
+        self.close_interval(now_s);
+        self.sync = SyncStatus::Syncing;
+        SyncSession {
+            status: protocol::Status {
+                slot: self.slot,
+                pages: self.pages,
+                now_s,
+                pending: self.log_len as u16,
+                dropped: self.dropped,
+                resets: self.resets,
+                battery_mv: self.battery_mv,
+            },
+        }
+    }
+}
+
+/// The frames of one sync: a Status frame, then the `status.pending` oldest events of the log.
+///
+/// Events reached after [`Bookmark::start_sync`] are appended behind the ones this session
+/// sends, so page turns during a sync are kept for the next one. Only a log overflow during the
+/// session (the oldest events dropped) shifts what [`Self::frame`] returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SyncSession {
+    status: protocol::Status,
+}
+
+impl SyncSession {
+    pub fn status(&self) -> &protocol::Status {
+        &self.status
+    }
+
+    /// Number of frames when each Events frame holds at most `per_frame` events (see
+    /// [`protocol::events_per_frame`]).
+    pub fn frame_count(&self, per_frame: usize) -> usize {
+        1 + usize::from(self.status.pending).div_ceil(per_frame.max(1))
+    }
+
+    /// Encode frame `index` (0 = Status) into `buf`; `None` past the last frame.
+    pub fn frame<'b, const N: usize>(
+        &self,
+        bookmark: &Bookmark<N>,
+        index: usize,
+        per_frame: usize,
+        buf: &'b mut [u8; protocol::MAX_FRAME],
+    ) -> Option<&'b [u8]> {
+        if index == 0 {
+            return Some(self.status.encode(buf));
+        }
+        let per_frame = per_frame.clamp(1, protocol::EVENTS_PER_FRAME);
+        let start = (index - 1) * per_frame;
+        let end = (start + per_frame).min(usize::from(self.status.pending)).min(bookmark.log_len);
+        if start >= end {
+            return None;
+        }
+        let mut writer = FrameWriter::events(buf);
+        for event in &bookmark.pending()[start..end] {
+            writer.push(event);
+        }
+        Some(writer.finish())
+    }
+
+    /// Send every frame through `link`, stopping at the first error.
+    pub fn send_all<const N: usize, T: Transmitter>(&self, bookmark: &Bookmark<N>, per_frame: usize, link: &mut T) -> Result<(), T::Error> {
         let mut buf = [0u8; protocol::MAX_FRAME];
-        link.send(status.encode(&mut buf))?;
-        for chunk in self.pending().chunks(protocol::EVENTS_PER_FRAME) {
-            let mut writer = FrameWriter::events(&mut buf);
-            for event in chunk {
-                writer.push(event);
+        for index in 0..self.frame_count(per_frame) {
+            if let Some(frame) = self.frame(bookmark, index, per_frame, &mut buf) {
+                link.send(frame)?;
             }
-            link.send(writer.finish())?;
         }
         Ok(())
     }
@@ -460,6 +522,71 @@ mod tests {
         let bm = Bookmark::<3>::after_reset(&saved);
         assert_eq!(bm.pending().iter().map(|e| e.page).collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(bm.screen().dropped, 2);
+    }
+
+    #[test]
+    fn session_frames_match_handle_sync_and_follow_small_mtu() {
+        let (mut a, mut d, mut l) = rig::<64>();
+        for t in 1..=25 {
+            a.handle(Input::Up, t * 10, &mut d, &mut l);
+        }
+        let mut b = Bookmark::<64>::after_reset(&Saved { events: &[], ..a.saved() });
+        for e in a.pending() {
+            b.restore_event(*e);
+        }
+        b.resets = a.resets;
+        a.handle(Input::Sync, 300, &mut d, &mut l);
+
+        let session = b.start_sync(300);
+        assert_eq!(b.screen().sync, SyncStatus::Syncing);
+        assert_eq!(session.status().pending, 26);
+        let mut buf = [0u8; protocol::MAX_FRAME];
+        let full: Vec<Vec<u8>> = (0..session.frame_count(protocol::EVENTS_PER_FRAME))
+            .map(|i| session.frame(&b, i, protocol::EVENTS_PER_FRAME, &mut buf).unwrap().to_vec())
+            .collect();
+        assert_eq!(full, l.frames, "same frames as handle(Sync)");
+        assert!(session.frame(&b, full.len(), protocol::EVENTS_PER_FRAME, &mut buf).is_none());
+
+        // A small MTU: 4 events per frame, 1 + ceil(26 / 4) = 8 frames, same events.
+        let per_frame = protocol::events_per_frame(50).unwrap();
+        assert_eq!((per_frame, session.frame_count(per_frame)), (4, 8));
+        let mut events = Vec::new();
+        for i in 1..session.frame_count(per_frame) {
+            let frame = session.frame(&b, i, per_frame, &mut buf).unwrap();
+            assert!(frame.len() <= 50);
+            let Ok(Frame::Events(ev)) = decode(frame) else { panic!() };
+            events.extend(ev.iter());
+        }
+        assert_eq!(events, b.pending());
+    }
+
+    #[test]
+    fn page_turns_during_a_session_are_kept_for_the_next_sync() {
+        let (mut bm, mut d, mut l) = rig::<16>();
+        bm.handle(Input::Up, 10, &mut d, &mut l);
+        let session = bm.start_sync(20);
+        bm.handle(Input::Up, 30, &mut d, &mut l);
+        let mut buf = [0u8; protocol::MAX_FRAME];
+        let Ok(Frame::Events(ev)) = decode(session.frame(&bm, 1, 21, &mut buf).unwrap()) else { panic!() };
+        assert_eq!(ev.len(), 2, "only the events pending at start_sync");
+        bm.handle(Input::Acked { count: session.status().pending }, 31, &mut d, &mut l);
+        assert_eq!(bm.pending(), &[PageEvent { slot: 0, page: 2, start_s: 20, duration_s: 10 }]);
+    }
+
+    #[test]
+    fn restore_event_matches_after_reset() {
+        let events: Vec<PageEvent> =
+            (0..5).map(|n| PageEvent { slot: 0, page: n + 1, start_s: u32::from(n) * 10, duration_s: 10 }).collect();
+        let saved = Saved { pages: [6, 1, 1, 1], slot: 0, page_since_s: 50, resets: 1, dropped: 4, events: &events };
+        let whole = Bookmark::<3>::after_reset(&saved);
+        let mut one_by_one = Bookmark::<3>::after_reset(&Saved { events: &[], ..saved });
+        for e in &events {
+            one_by_one.restore_event(*e);
+        }
+        assert_eq!(whole.saved(), one_by_one.saved());
+        assert_eq!(whole.screen(), one_by_one.screen());
+        assert_eq!(whole.screen().dropped, 6);
+        assert_eq!(whole.saved().resets, 2);
     }
 
     #[test]

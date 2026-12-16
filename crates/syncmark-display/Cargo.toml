@@ -1,0 +1,13 @@
+[package]
+name = "syncmark-display"
+description = "E-paper screen layout and async SSD1681 driver for the SyncMark bookmark (no_std)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+syncmark-core = { path = "../syncmark-core" }
+embedded-graphics = "0.8"
+embedded-hal = "1"
+embedded-hal-async = "1"
+embassy-futures = "0.1"

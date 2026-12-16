@@ -1,0 +1,13 @@
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+# Flash and run over the DK's on-board J-Link (USB): `cargo run --release`.
+runner = "probe-rs run --chip nRF52840_xxAA"
+
+[build]
+target = "thumbv7em-none-eabihf" # nRF52840: Cortex-M4F
+
+[alias]
+# The Renode build (no radio, UART logs), in its own target dir so it never replaces the DK build.
+build-sim = "build --release --no-default-features --features sim --target-dir target/sim"
+
+[env]
+DEFMT_LOG = "info"

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/syncmark-core", "crates/syncmark-companion", "app/rust"]
+members = ["crates/syncmark-core", "crates/syncmark-display", "crates/syncmark-companion", "app/rust"]
+# The nRF52840 firmware builds for thumbv7em-none-eabihf with its own lockfile; see firmware/README.md.
+exclude = ["firmware"]
 
 [workspace.package]
 edition = "2024"

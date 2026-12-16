@@ -16,7 +16,9 @@ Both run the same state machine, so they produce identical page events.
 
 | Crate | What it holds |
 |---|---|
-| `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format. Runs on the MCU and inside the app. |
+| `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format and control messages, button decoder, e-paper refresh policy, flash layout. Runs on the MCU and inside the app. |
+| `crates/syncmark-display` | `no_std` e-paper screen layout (embedded-graphics) and async SSD1681 driver, tested on the host. |
+| `firmware` | Embassy firmware for the nRF52840 DK prototype (BLE, e-paper, flash); its own workspace, see [firmware/README.md](firmware/README.md). |
 | `crates/syncmark-companion` | Book/slot mapping, reading-time rules, offline outbox, BookOrbit client, virtual bookmark. |
 | `app/rust` (`syncmark_ffi`) | The flutter_rust_bridge API the app calls; saves state to one JSON file. |
 | `app` | Flutter UI: login, virtual bookmark, book picker. |

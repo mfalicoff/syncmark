@@ -1,0 +1,449 @@
+//! What the SyncMark e-paper shows, and the panel driver.
+//!
+//! - [`Framebuffer`]: the 200 x 200, 1 bit per pixel image in the SSD1681's RAM layout.
+//! - [`render`]: draws a [`View`] (the bookmark's [`Screen`] plus battery and radio state) with
+//!   `embedded-graphics`. Pure, so it is tested on the host.
+//! - [`ssd1681`]: an async driver for the panel controller (Waveshare 1.54" V2 module on the
+//!   prototype, GDEY0154D67 on the custom board).
+#![no_std]
+
+pub mod ssd1681;
+
+use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::mono_font::ascii::FONT_10X20;
+use embedded_graphics::pixelcolor::BinaryColor;
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
+use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
+use syncmark_core::{Screen, SyncStatus};
+
+pub const WIDTH: u32 = 200;
+pub const HEIGHT: u32 = 200;
+/// Bytes in one full image (1 bit per pixel).
+pub const BUFFER_LEN: usize = (WIDTH * HEIGHT / 8) as usize;
+
+/// A 1-bit image laid out as the SSD1681 expects with data entry mode X+, Y+: rows top to
+/// bottom, 8 pixels per byte, leftmost pixel in the most significant bit, **1 = white**.
+///
+/// Draw with [`BinaryColor::On`] for black ink.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Framebuffer(pub [u8; BUFFER_LEN]);
+
+impl Framebuffer {
+    /// An all-white image.
+    pub const fn white() -> Self {
+        Self([0xff; BUFFER_LEN])
+    }
+
+    pub fn bytes(&self) -> &[u8; BUFFER_LEN] {
+        &self.0
+    }
+
+    pub fn clear_white(&mut self) {
+        self.0.fill(0xff);
+    }
+
+    /// True if the pixel is black. Out-of-range pixels are white.
+    pub fn is_black(&self, x: u32, y: u32) -> bool {
+        if x >= WIDTH || y >= HEIGHT {
+            return false;
+        }
+        let i = (y * WIDTH + x) as usize;
+        self.0[i / 8] & (0x80 >> (i % 8)) == 0
+    }
+
+    /// Black pixels inside `area`.
+    pub fn black_in(&self, area: Rectangle) -> u32 {
+        area.points().filter(|p| p.x >= 0 && p.y >= 0 && self.is_black(p.x as u32, p.y as u32)).count() as u32
+    }
+}
+
+impl Default for Framebuffer {
+    fn default() -> Self {
+        Self::white()
+    }
+}
+
+impl OriginDimensions for Framebuffer {
+    fn size(&self) -> Size {
+        Size::new(WIDTH, HEIGHT)
+    }
+}
+
+impl DrawTarget for Framebuffer {
+    type Color = BinaryColor;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, pixels: I) -> Result<(), Self::Error> {
+        for Pixel(p, color) in pixels {
+            if p.x < 0 || p.y < 0 || p.x >= WIDTH as i32 || p.y >= HEIGHT as i32 {
+                continue;
+            }
+            let i = (p.y as u32 * WIDTH + p.x as u32) as usize;
+            let mask = 0x80u8 >> (i % 8);
+            match color {
+                BinaryColor::On => self.0[i / 8] &= !mask,
+                BinaryColor::Off => self.0[i / 8] |= mask,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The radio's part in what the screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Off,
+    /// Advertising, waiting for the phone.
+    Searching,
+    Connected,
+}
+
+/// Everything the screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub screen: Screen,
+    /// Last battery reading, 0 if unknown.
+    pub battery_mv: u16,
+    pub link: Link,
+}
+
+/// Battery level in percent from a single-cell LiPo voltage (rough resting-voltage curve;
+/// 0 if unknown).
+pub fn battery_percent(mv: u16) -> u8 {
+    // (mV, %) points of a typical LiPo discharge curve at low load.
+    const CURVE: [(u16, u8); 7] = [(3300, 0), (3600, 10), (3700, 30), (3800, 55), (3900, 70), (4000, 82), (4200, 100)];
+    if mv == 0 || mv <= CURVE[0].0 {
+        return 0;
+    }
+    for pair in CURVE.windows(2) {
+        let ((v0, p0), (v1, p1)) = (pair[0], pair[1]);
+        if mv <= v1 {
+            return p0 + ((u32::from(mv - v0) * u32::from(p1 - p0)) / u32::from(v1 - v0)) as u8;
+        }
+    }
+    100
+}
+
+/// Below this the screen says "LOW BATTERY" (requirement F13: ~15 %).
+pub const LOW_BATTERY_PERCENT: u8 = 15;
+
+/// Where things are on the 200 x 200 panel.
+pub mod layout {
+    use embedded_graphics::prelude::*;
+    use embedded_graphics::primitives::Rectangle;
+
+    pub const TOP_BAR: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(200, 30));
+    pub const BATTERY: Rectangle = Rectangle::new(Point::new(160, 7), Size::new(32, 16));
+    pub const DIGITS: Rectangle = Rectangle::new(Point::new(0, 44), Size::new(200, 100));
+    pub const BOTTOM_BAR: Rectangle = Rectangle::new(Point::new(0, 162), Size::new(200, 38));
+    pub const DIGIT_W: u32 = 40;
+    pub const DIGIT_H: u32 = 100;
+    pub const DIGIT_GAP: u32 = 8;
+    pub const SEGMENT: u32 = 10;
+}
+
+/// Draw `view` on a white `fb`.
+pub fn render(view: &View, fb: &mut Framebuffer) {
+    fb.clear_white();
+    let ink = BinaryColor::On;
+    let text = MonoTextStyle::new(&FONT_10X20, ink);
+    let left = TextStyleBuilder::new().baseline(Baseline::Top).alignment(Alignment::Left).build();
+    let right = TextStyleBuilder::new().baseline(Baseline::Top).alignment(Alignment::Right).build();
+    let fill = PrimitiveStyle::with_fill(ink);
+    let mut line = heapless_str::Str::<24>::new();
+
+    // Top bar: book slot, battery.
+    line.clear();
+    line.push_fmt(format_args!("BOOK {}", view.screen.slot + 1));
+    Text::with_text_style(line.as_str(), Point::new(4, 5), text, left).draw(fb).ok();
+    draw_battery(fb, view.battery_mv);
+    Rectangle::new(Point::new(0, 34), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
+
+    // The page number, as big as it fits.
+    draw_number(fb, view.screen.page);
+
+    // Bottom bar: sync / radio state on the left, pending events on the right.
+    Rectangle::new(Point::new(0, 156), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
+    let status = match (view.link, view.screen.sync) {
+        (Link::Searching, _) => "SEARCHING",
+        (Link::Connected, SyncStatus::Idle) => "CONNECTED",
+        (_, SyncStatus::Syncing) => "SYNCING",
+        (_, SyncStatus::Synced) => "SYNCED",
+        (_, SyncStatus::Failed) => "SYNC FAILED",
+        (Link::Off, SyncStatus::Idle) if view.battery_mv != 0 && battery_percent(view.battery_mv) < LOW_BATTERY_PERCENT => "LOW BATTERY",
+        (Link::Off, SyncStatus::Idle) => "",
+    };
+    Text::with_text_style(status, Point::new(4, 170), text, left).draw(fb).ok();
+    if view.screen.pending > 0 {
+        line.clear();
+        let marker = if view.screen.dropped > 0 { "!" } else { "" };
+        line.push_fmt(format_args!("{}{}", marker, view.screen.pending));
+        Text::with_text_style(line.as_str(), Point::new(WIDTH as i32 - 4, 170), text, right).draw(fb).ok();
+    }
+}
+
+fn draw_battery(fb: &mut Framebuffer, mv: u16) {
+    let ink = BinaryColor::On;
+    let body = layout::BATTERY;
+    body.into_styled(PrimitiveStyle::with_stroke(ink, 2)).draw(fb).ok();
+    // Terminal nub.
+    Rectangle::new(Point::new(body.top_left.x + body.size.width as i32, body.top_left.y + 4), Size::new(3, 8))
+        .into_styled(PrimitiveStyle::with_fill(ink))
+        .draw(fb)
+        .ok();
+    if mv == 0 {
+        return;
+    }
+    let inner_w = body.size.width - 6;
+    let level = (u32::from(battery_percent(mv)) * inner_w).div_ceil(100);
+    Rectangle::new(body.top_left + Point::new(3, 3), Size::new(level, body.size.height - 6))
+        .into_styled(PrimitiveStyle::with_fill(ink))
+        .draw(fb)
+        .ok();
+}
+
+/// Segments a..g of each digit, bit 0 = a.
+const DIGIT_SEGMENTS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
+
+fn draw_number(fb: &mut Framebuffer, n: u16) {
+    let mut digits = [0u8; 5];
+    let mut count = 0;
+    let mut rest = n;
+    loop {
+        digits[count] = (rest % 10) as u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 || count == digits.len() {
+            break;
+        }
+    }
+    use layout::*;
+    let total = count as u32 * DIGIT_W + (count as u32 - 1) * DIGIT_GAP;
+    let mut x = (WIDTH.saturating_sub(total) / 2) as i32;
+    for i in (0..count).rev() {
+        draw_digit(fb, Point::new(x, DIGITS.top_left.y), digits[i]);
+        x += (DIGIT_W + DIGIT_GAP) as i32;
+    }
+}
+
+/// A seven-segment digit with its top-left corner at `at`.
+pub fn segment_rects(at: Point, digit: u8) -> impl Iterator<Item = Rectangle> {
+    use layout::{DIGIT_H as H, DIGIT_W as W, SEGMENT as T};
+    let half = H / 2;
+    let rects = [
+        Rectangle::new(at, Size::new(W, T)),                                                  // a
+        Rectangle::new(at + Point::new((W - T) as i32, 0), Size::new(T, half)),               // b
+        Rectangle::new(at + Point::new((W - T) as i32, half as i32), Size::new(T, H - half)), // c
+        Rectangle::new(at + Point::new(0, (H - T) as i32), Size::new(W, T)),                  // d
+        Rectangle::new(at + Point::new(0, half as i32), Size::new(T, H - half)),              // e
+        Rectangle::new(at, Size::new(T, half)),                                               // f
+        Rectangle::new(at + Point::new(0, (half - T / 2) as i32), Size::new(W, T)),           // g
+    ];
+    let mask = DIGIT_SEGMENTS[usize::from(digit % 10)];
+    rects.into_iter().enumerate().filter(move |(i, _)| mask & (1 << i) != 0).map(|(_, r)| r)
+}
+
+fn draw_digit(fb: &mut Framebuffer, at: Point, digit: u8) {
+    for r in segment_rects(at, digit) {
+        r.into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(fb).ok();
+    }
+}
+
+/// A tiny fixed-capacity string for formatting labels without an allocator.
+mod heapless_str {
+    use core::fmt::Write;
+
+    pub struct Str<const N: usize> {
+        buf: [u8; N],
+        len: usize,
+    }
+
+    impl<const N: usize> Str<N> {
+        pub const fn new() -> Self {
+            Self { buf: [0; N], len: 0 }
+        }
+
+        pub fn clear(&mut self) {
+            self.len = 0;
+        }
+
+        /// Append formatted text, truncated at capacity.
+        pub fn push_fmt(&mut self, args: core::fmt::Arguments<'_>) {
+            let _ = self.write_fmt(args);
+        }
+
+        pub fn as_str(&self) -> &str {
+            // Only whole `&str`s are ever copied in, so this never fails.
+            core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+        }
+    }
+
+    impl<const N: usize> Write for Str<N> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let room = N - self.len;
+            if s.len() > room {
+                return Err(core::fmt::Error);
+            }
+            self.buf[self.len..self.len + s.len()].copy_from_slice(s.as_bytes());
+            self.len += s.len();
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::string::String;
+
+    use super::*;
+
+    fn view(page: u16) -> View {
+        View { screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 }, battery_mv: 0, link: Link::Off }
+    }
+
+    fn rendered(v: &View) -> Framebuffer {
+        let mut fb = Framebuffer::white();
+        render(v, &mut fb);
+        fb
+    }
+
+    /// ASCII art of the panel, one character per 4 x 4 block; handy when a test fails.
+    fn ascii(fb: &Framebuffer) -> String {
+        let mut s = String::new();
+        for by in 0..HEIGHT / 4 {
+            for bx in 0..WIDTH / 4 {
+                let dark = fb.black_in(Rectangle::new(Point::new(bx as i32 * 4, by as i32 * 4), Size::new(4, 4)));
+                s.push(if dark >= 8 {
+                    '#'
+                } else if dark > 0 {
+                    '+'
+                } else {
+                    '.'
+                });
+            }
+            s.push('\n');
+        }
+        s
+    }
+
+    fn center(r: Rectangle) -> (u32, u32) {
+        let c = r.center();
+        (c.x as u32, c.y as u32)
+    }
+
+    #[test]
+    fn framebuffer_uses_ssd1681_bit_order() {
+        let mut fb = Framebuffer::white();
+        Pixel(Point::new(0, 0), BinaryColor::On).draw(&mut fb).unwrap();
+        Pixel(Point::new(9, 1), BinaryColor::On).draw(&mut fb).unwrap();
+        assert_eq!(fb.0[0], 0x7f, "leftmost pixel is the MSB, black is 0");
+        assert_eq!(fb.0[25 + 1], 0xbf, "row 1 starts at byte 25");
+        Pixel(Point::new(0, 0), BinaryColor::Off).draw(&mut fb).unwrap();
+        assert_eq!(fb.0[0], 0xff);
+        Pixel(Point::new(-1, 500), BinaryColor::On).draw(&mut fb).unwrap();
+    }
+
+    #[test]
+    fn single_digit_page_is_centred_seven_segments() {
+        let fb = rendered(&view(1));
+        // "1" is segments b and c only.
+        let x = (WIDTH as i32 - layout::DIGIT_W as i32) / 2;
+        let at = Point::new(x, layout::DIGITS.top_left.y);
+        let segs: std::vec::Vec<Rectangle> = segment_rects(at, 8).collect();
+        let (a, b, c, g) = (segs[0], segs[1], segs[2], segs[6]);
+        for lit in [b, c] {
+            let (x, y) = center(lit);
+            assert!(fb.is_black(x, y), "{}", ascii(&fb));
+        }
+        for dark in [a, g] {
+            let (x, y) = center(dark);
+            assert!(!fb.is_black(x, y), "{}", ascii(&fb));
+        }
+    }
+
+    #[test]
+    fn four_digit_page_fits_inside_the_digit_area() {
+        let fb = rendered(&view(8888));
+        let all = fb.black_in(layout::DIGITS);
+        let outside_digits = fb.black_in(Rectangle::new(Point::new(0, 37), Size::new(WIDTH, 6)))
+            + fb.black_in(Rectangle::new(Point::new(0, 145), Size::new(WIDTH, 10)));
+        assert_eq!(outside_digits, 0);
+        // Each 8 has all 7 segments: well over half of a 40 x 100 box per digit is ink.
+        assert!(all > 4 * 2000, "{all}");
+        assert!(!fb.is_black(1, 100) && !fb.is_black(198, 100), "margins stay white\n{}", ascii(&fb));
+    }
+
+    #[test]
+    fn each_page_digit_differs() {
+        let images: std::vec::Vec<Framebuffer> = (0..10).map(|d| rendered(&view(d))).collect();
+        for i in 0..10 {
+            for j in i + 1..10 {
+                assert!(images[i] != images[j], "{i} and {j} render the same");
+            }
+        }
+    }
+
+    #[test]
+    fn slot_and_status_texts_are_drawn() {
+        let base = rendered(&view(5));
+        assert_eq!(base.black_in(layout::BOTTOM_BAR), 0, "idle, nothing pending: empty bottom bar");
+
+        let mut v = view(5);
+        v.screen.slot = 3;
+        assert!(rendered(&v).black_in(layout::TOP_BAR) != base.black_in(layout::TOP_BAR));
+
+        let mut v = view(5);
+        v.screen.sync = SyncStatus::Syncing;
+        let left = Rectangle::new(Point::new(0, 162), Size::new(120, 38));
+        assert!(rendered(&v).black_in(left) > 0);
+
+        v.screen.sync = SyncStatus::Idle;
+        v.screen.pending = 42;
+        let right = Rectangle::new(Point::new(120, 162), Size::new(80, 38));
+        let fb = rendered(&v);
+        assert_eq!(fb.black_in(left), 0);
+        assert!(fb.black_in(right) > 0);
+
+        v.link = Link::Searching;
+        assert!(rendered(&v).black_in(left) > 0);
+    }
+
+    #[test]
+    fn battery_icon_fills_with_charge() {
+        let mut v = view(1);
+        let inside = Rectangle::new(layout::BATTERY.top_left + Point::new(3, 3), layout::BATTERY.size - Size::new(6, 6));
+        let unknown = rendered(&v).black_in(inside);
+        v.battery_mv = 3700;
+        let some = rendered(&v).black_in(inside);
+        v.battery_mv = 4200;
+        let full = rendered(&v).black_in(inside);
+        assert_eq!(unknown, 0);
+        assert!(0 < some && some < full, "{unknown} {some} {full}");
+        assert_eq!(full, inside.size.width * inside.size.height);
+    }
+
+    #[test]
+    fn low_battery_is_shown_when_idle() {
+        let mut v = view(1);
+        v.battery_mv = 3400;
+        assert!(battery_percent(3400) < LOW_BATTERY_PERCENT);
+        assert!(rendered(&v).black_in(layout::BOTTOM_BAR) > 0);
+    }
+
+    #[test]
+    fn battery_percent_curve() {
+        assert_eq!(battery_percent(0), 0);
+        assert_eq!(battery_percent(3000), 0);
+        assert_eq!(battery_percent(3650), 20);
+        assert_eq!(battery_percent(4200), 100);
+        assert_eq!(battery_percent(4400), 100);
+        let mut last = 0;
+        for mv in (3300..=4200).step_by(10) {
+            let p = battery_percent(mv);
+            assert!(p >= last);
+            last = p;
+        }
+    }
+}

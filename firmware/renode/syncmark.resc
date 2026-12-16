@@ -1,0 +1,20 @@
+:name: SyncMark
+:description: SyncMark firmware (sim build) on Renode's nRF52840 with the DK's buttons.
+
+# Build first, from firmware/:  cargo build-sim
+# Run, from firmware/:          renode renode/syncmark.resc
+# Press buttons in the monitor: gpio0.button_up PressAndRelease
+
+using sysbus
+mach create "syncmark"
+machine LoadPlatformDescription $ORIGIN/syncmark.repl
+
+$elf?=$ORIGIN/../target/sim/thumbv7em-none-eabihf/release/syncmark-firmware
+
+showAnalyzer uart0
+
+macro reset
+"""
+    sysbus LoadELF $elf
+"""
+runMacro $reset

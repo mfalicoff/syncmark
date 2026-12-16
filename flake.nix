@@ -18,10 +18,15 @@
             flutter_rust_bridge_codegen
             pkg-config
             curl
+            # Flashing the nRF52840 DK (`cargo run --release` in firmware/).
+            probe-rs-tools
           ]
           # On macOS use Xcode plus the Flutter SDK matching `app/.flutter-version`; nixpkgs'
           # Flutter cannot drive Xcode builds.
           ++ lib.optionals stdenv.hostPlatform.isLinux [ flutter ];
+
+          # nrf-sdc-sys / nrf-mpsl-sys (firmware BLE) generate their bindings with bindgen.
+          LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
           shellHook = ''
             export RUSTUP_HOME="''${RUSTUP_HOME:-$HOME/.rustup}"
