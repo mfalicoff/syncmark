@@ -7,32 +7,24 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `lock`, `now_unix`, `open_at`, `press_at`, `save`, `view_of`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Saved`
+// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `hardware_source`, `lock`, `now_unix`, `open_at`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `view_of`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PairedDevice`, `Saved`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// The KOReader key for a password (its MD5). Store this, not the password.
 String credentialKey({required String password}) =>
     RustLib.instance.api.crateApiSyncmarkCredentialKey(password: password);
 
 /// Check the server URL and login.
-Future<void> checkConnection({
-  required Connection connection,
-  required String deviceId,
-}) => RustLib.instance.api.crateApiSyncmarkCheckConnection(
-  connection: connection,
-  deviceId: deviceId,
-);
+Future<void> checkConnection({required Connection connection, required String deviceId}) =>
+    RustLib.instance.api.crateApiSyncmarkCheckConnection(connection: connection, deviceId: deviceId);
 
 /// One page of the BookOrbit library, for the book picker.
-Future<CatalogResult> fetchCatalog({
-  required Connection connection,
-  required String deviceId,
-  String? cursor,
-}) => RustLib.instance.api.crateApiSyncmarkFetchCatalog(
-  connection: connection,
-  deviceId: deviceId,
-  cursor: cursor,
-);
+Future<CatalogResult> fetchCatalog({required Connection connection, required String deviceId, String? cursor}) =>
+    RustLib.instance.api.crateApiSyncmarkFetchCatalog(connection: connection, deviceId: deviceId, cursor: cursor);
+
+/// The SyncFailed control message, for when the app gives up on a sync itself (timeout).
+Uint8List syncFailedControl() => RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>
 abstract class SyncMarkApp implements RustOpaqueInterface {
@@ -44,17 +36,28 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
     required int pageOffset,
   });
 
+  /// A new BLE connection to the bookmark: drop any half-received sync.
+  void beginHardwareSync();
+
   BookmarkView clearSlot();
 
   /// Stable id for this install; pass it with every [`Connection`] call.
   String deviceId();
 
   /// Load the state file at `path`, or start fresh if it does not exist.
-  static SyncMarkApp open({required String path}) =>
-      RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
+  static SyncMarkApp open({required String path}) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
+
+  /// Remember the bonded bookmark. `id` is the BLE plugin's identifier (iOS: CoreBluetooth
+  /// UUID, Android: MAC address). Pages then come from the hardware.
+  BookmarkView pairDevice({required String id, required String name});
 
   /// Press an on-screen bookmark button. Reading time is recorded locally; nothing is sent.
   BookmarkView press({required Button button});
+
+  /// Feed one `frames` notification. When the sync is complete it is accepted into the
+  /// companion and the state file is saved *before* the Ack is returned, so acknowledged
+  /// events are never lost.
+  FrameOutcome receiveFrame({required List<int> frame});
 
   /// Where BookOrbit has the current slot's book (ebook/audiobook), as a print page.
   Future<int?> remotePage({required Connection connection});
@@ -66,15 +69,25 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// not counted as reading.
   BookmarkView setPage({required int page});
 
+  /// Use the on-screen bookmark (`true`) or the paired hardware (`false`) as the page source.
+  BookmarkView setUsePhoneAsBookmark({required bool enabled});
+
   /// Send queued reading time and progress to BookOrbit. Button presses keep working while
   /// this runs; anything not sent stays queued.
   Future<SyncResult> syncNow({required Connection connection});
+
+  /// Forget the paired bookmark (the OS bond is removed by the Dart side). The on-screen
+  /// bookmark becomes the page source again.
+  BookmarkView unpairDevice();
 
   BookmarkView view();
 }
 
 class BookmarkView {
   final int slot;
+
+  /// The page to show: the hardware's from its last sync when [`Self::hardware_source`],
+  /// otherwise the on-screen bookmark's.
   final int page;
   final SlotBook? book;
 
@@ -84,6 +97,12 @@ class BookmarkView {
   final int pendingProgress;
   final bool syncInProgress;
 
+  /// A SyncMark is paired and "use phone as bookmark" is off: pages come from the hardware,
+  /// and the on-screen Up / Down buttons are disabled.
+  final bool hardwareSource;
+  final bool usePhoneAsBookmark;
+  final DeviceView? device;
+
   const BookmarkView({
     required this.slot,
     required this.page,
@@ -92,6 +111,9 @@ class BookmarkView {
     required this.pendingStats,
     required this.pendingProgress,
     required this.syncInProgress,
+    required this.hardwareSource,
+    required this.usePhoneAsBookmark,
+    this.device,
   });
 
   @override
@@ -102,7 +124,10 @@ class BookmarkView {
       percentage.hashCode ^
       pendingStats.hashCode ^
       pendingProgress.hashCode ^
-      syncInProgress.hashCode;
+      syncInProgress.hashCode ^
+      hardwareSource.hashCode ^
+      usePhoneAsBookmark.hashCode ^
+      device.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -115,7 +140,10 @@ class BookmarkView {
           percentage == other.percentage &&
           pendingStats == other.pendingStats &&
           pendingProgress == other.pendingProgress &&
-          syncInProgress == other.syncInProgress;
+          syncInProgress == other.syncInProgress &&
+          hardwareSource == other.hardwareSource &&
+          usePhoneAsBookmark == other.usePhoneAsBookmark &&
+          device == other.device;
 }
 
 enum Button { up, down, nextSlot }
@@ -128,16 +156,10 @@ class CatalogEntry {
   /// The document id to sync against; `None` if BookOrbit has no hash for any file yet.
   final String? document;
 
-  const CatalogEntry({
-    required this.title,
-    required this.authors,
-    required this.formats,
-    this.document,
-  });
+  const CatalogEntry({required this.title, required this.authors, required this.formats, this.document});
 
   @override
-  int get hashCode =>
-      title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode;
+  int get hashCode => title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -180,19 +202,10 @@ class Connection {
   /// Shown in BookOrbit's device list, e.g. "iPhone".
   final String deviceModel;
 
-  const Connection({
-    required this.serverUrl,
-    required this.username,
-    required this.key,
-    required this.deviceModel,
-  });
+  const Connection({required this.serverUrl, required this.username, required this.key, required this.deviceModel});
 
   @override
-  int get hashCode =>
-      serverUrl.hashCode ^
-      username.hashCode ^
-      key.hashCode ^
-      deviceModel.hashCode;
+  int get hashCode => serverUrl.hashCode ^ username.hashCode ^ key.hashCode ^ deviceModel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -205,25 +218,166 @@ class Connection {
           deviceModel == other.deviceModel;
 }
 
+/// The paired SyncMark hardware.
+class DeviceView {
+  /// What the BLE plugin identifies it by: a CoreBluetooth UUID on iOS, the MAC on Android.
+  final String id;
+  final String name;
+
+  /// Unix seconds of the last completed sync.
+  final PlatformInt64? lastSync;
+  final HardwareStatus? status;
+
+  const DeviceView({required this.id, required this.name, this.lastSync, this.status});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ lastSync.hashCode ^ status.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeviceView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          lastSync == other.lastSync &&
+          status == other.status;
+}
+
+/// What to do after feeding one BLE notification to [`SyncMarkApp::receive_frame`].
+class FrameOutcome {
+  /// Write these bytes to the bookmark's `control` characteristic (with response), then
+  /// disconnect: an Ack once the sync is saved, or SyncFailed. `None`: wait for more frames.
+  final Uint8List? control;
+
+  /// Set when the sync completed and was saved.
+  final HardwareSyncSummary? summary;
+
+  /// Why the sync failed (`control` is then SyncFailed).
+  final String? error;
+
+  const FrameOutcome({this.control, this.summary, this.error});
+
+  @override
+  int get hashCode => control.hashCode ^ summary.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FrameOutcome &&
+          runtimeType == other.runtimeType &&
+          control == other.control &&
+          summary == other.summary &&
+          error == other.error;
+}
+
+/// What the bookmark reported in the Status frame of its last completed sync.
+class HardwareStatus {
+  /// Unix seconds (the phone's clock) when the sync completed.
+  final PlatformInt64 syncedAt;
+
+  /// The slot the bookmark was on.
+  final int slot;
+
+  /// Page per slot.
+  final Uint16List pages;
+  final int? batteryMv;
+
+  /// Page events in that sync.
+  final int events;
+
+  /// Events the bookmark lost because its log was full.
+  final int droppedOnDevice;
+
+  /// Bookmark resets since the sync before; reading times before a reset are approximate.
+  final int clockResets;
+
+  const HardwareStatus({
+    required this.syncedAt,
+    required this.slot,
+    required this.pages,
+    this.batteryMv,
+    required this.events,
+    required this.droppedOnDevice,
+    required this.clockResets,
+  });
+
+  @override
+  int get hashCode =>
+      syncedAt.hashCode ^
+      slot.hashCode ^
+      pages.hashCode ^
+      batteryMv.hashCode ^
+      events.hashCode ^
+      droppedOnDevice.hashCode ^
+      clockResets.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HardwareStatus &&
+          runtimeType == other.runtimeType &&
+          syncedAt == other.syncedAt &&
+          slot == other.slot &&
+          pages == other.pages &&
+          batteryMv == other.batteryMv &&
+          events == other.events &&
+          droppedOnDevice == other.droppedOnDevice &&
+          clockResets == other.clockResets;
+}
+
+/// The result of one hardware sync.
+class HardwareSyncSummary {
+  final int events;
+  final int statsQueued;
+
+  /// Events from slots without a book; queued once a book is assigned.
+  final int held;
+  final int? batteryMv;
+  final int clockResets;
+  final int droppedOnDevice;
+
+  const HardwareSyncSummary({
+    required this.events,
+    required this.statsQueued,
+    required this.held,
+    this.batteryMv,
+    required this.clockResets,
+    required this.droppedOnDevice,
+  });
+
+  @override
+  int get hashCode =>
+      events.hashCode ^
+      statsQueued.hashCode ^
+      held.hashCode ^
+      batteryMv.hashCode ^
+      clockResets.hashCode ^
+      droppedOnDevice.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HardwareSyncSummary &&
+          runtimeType == other.runtimeType &&
+          events == other.events &&
+          statsQueued == other.statsQueued &&
+          held == other.held &&
+          batteryMv == other.batteryMv &&
+          clockResets == other.clockResets &&
+          droppedOnDevice == other.droppedOnDevice;
+}
+
 class SlotBook {
   final String title;
   final String document;
   final int totalPages;
   final int pageOffset;
 
-  const SlotBook({
-    required this.title,
-    required this.document,
-    required this.totalPages,
-    required this.pageOffset,
-  });
+  const SlotBook({required this.title, required this.document, required this.totalPages, required this.pageOffset});
 
   @override
-  int get hashCode =>
-      title.hashCode ^
-      document.hashCode ^
-      totalPages.hashCode ^
-      pageOffset.hashCode;
+  int get hashCode => title.hashCode ^ document.hashCode ^ totalPages.hashCode ^ pageOffset.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -257,11 +411,7 @@ class SyncResult {
 
   @override
   int get hashCode =>
-      statsSent.hashCode ^
-      progressSent.hashCode ^
-      unmatched.hashCode ^
-      error.hashCode ^
-      retryable.hashCode;
+      statsSent.hashCode ^ progressSent.hashCode ^ unmatched.hashCode ^ error.hashCode ^ retryable.hashCode;
 
   @override
   bool operator ==(Object other) =>

@@ -12,7 +12,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use flutter_rust_bridge::frb;
 use serde::{Deserialize, Serialize};
 use syncmark_companion::virtual_bookmark::VirtualBookmarkState;
-use syncmark_companion::{Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, VirtualBookmark};
+use syncmark_companion::{Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, SyncReceiver, VirtualBookmark};
+use syncmark_core::protocol::{self, Control};
 use syncmark_core::{Input, SLOTS};
 
 /// How to reach BookOrbit with the KOReader sync login.
@@ -41,6 +42,8 @@ pub struct SlotBook {
 
 pub struct BookmarkView {
     pub slot: u8,
+    /// The page to show: the hardware's from its last sync when [`Self::hardware_source`],
+    /// otherwise the on-screen bookmark's.
     pub page: u16,
     pub book: Option<SlotBook>,
     /// Share of the book read, 0-1, when a book is assigned.
@@ -48,6 +51,61 @@ pub struct BookmarkView {
     pub pending_stats: u32,
     pub pending_progress: u32,
     pub sync_in_progress: bool,
+    /// A SyncMark is paired and "use phone as bookmark" is off: pages come from the hardware,
+    /// and the on-screen Up / Down buttons are disabled.
+    pub hardware_source: bool,
+    pub use_phone_as_bookmark: bool,
+    pub device: Option<DeviceView>,
+}
+
+/// The paired SyncMark hardware.
+pub struct DeviceView {
+    /// What the BLE plugin identifies it by: a CoreBluetooth UUID on iOS, the MAC on Android.
+    pub id: String,
+    pub name: String,
+    /// Unix seconds of the last completed sync.
+    pub last_sync: Option<i64>,
+    pub status: Option<HardwareStatus>,
+}
+
+/// What the bookmark reported in the Status frame of its last completed sync.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HardwareStatus {
+    /// Unix seconds (the phone's clock) when the sync completed.
+    pub synced_at: i64,
+    /// The slot the bookmark was on.
+    pub slot: u8,
+    /// Page per slot.
+    pub pages: Vec<u16>,
+    pub battery_mv: Option<u16>,
+    /// Page events in that sync.
+    pub events: u32,
+    /// Events the bookmark lost because its log was full.
+    pub dropped_on_device: u16,
+    /// Bookmark resets since the sync before; reading times before a reset are approximate.
+    pub clock_resets: u8,
+}
+
+/// The result of one hardware sync.
+pub struct HardwareSyncSummary {
+    pub events: u32,
+    pub stats_queued: u32,
+    /// Events from slots without a book; queued once a book is assigned.
+    pub held: u32,
+    pub battery_mv: Option<u16>,
+    pub clock_resets: u8,
+    pub dropped_on_device: u16,
+}
+
+/// What to do after feeding one BLE notification to [`SyncMarkApp::receive_frame`].
+pub struct FrameOutcome {
+    /// Write these bytes to the bookmark's `control` characteristic (with response), then
+    /// disconnect: an Ack once the sync is saved, or SyncFailed. `None`: wait for more frames.
+    pub control: Option<Vec<u8>>,
+    /// Set when the sync completed and was saved.
+    pub summary: Option<HardwareSyncSummary>,
+    /// Why the sync failed (`control` is then SyncFailed).
+    pub error: Option<String>,
 }
 
 pub struct CatalogEntry {
@@ -125,6 +183,27 @@ struct Saved {
     /// merged back on the next open (the server de-duplicates reading time).
     #[serde(default)]
     in_flight: Option<Outbox>,
+    /// The paired SyncMark hardware.
+    #[serde(default)]
+    device: Option<PairedDevice>,
+    /// With a device paired: take pages from the on-screen bookmark instead.
+    #[serde(default)]
+    use_phone_as_bookmark: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PairedDevice {
+    id: String,
+    name: String,
+    #[serde(default)]
+    status: Option<HardwareStatus>,
+}
+
+impl Saved {
+    /// Pages come from the hardware: one source at a time, since both write the same slots.
+    fn hardware_source(&self) -> bool {
+        self.device.is_some() && !self.use_phone_as_bookmark
+    }
 }
 
 /// The app's state: the virtual bookmark, slot books and the outbox, saved to one JSON file.
@@ -132,6 +211,19 @@ struct Saved {
 pub struct SyncMarkApp {
     path: PathBuf,
     state: Mutex<Saved>,
+    /// Frames of the hardware sync in progress (not saved: a cut-off sync is simply resent).
+    receiver: Mutex<SyncReceiver>,
+}
+
+fn control_bytes(control: Control) -> Vec<u8> {
+    let mut buf = [0u8; protocol::MAX_CONTROL];
+    control.encode(&mut buf).to_vec()
+}
+
+/// The SyncFailed control message, for when the app gives up on a sync itself (timeout).
+#[frb(sync)]
+pub fn sync_failed_control() -> Vec<u8> {
+    control_bytes(Control::SyncFailed)
 }
 
 fn now_unix() -> i64 {
@@ -154,13 +246,15 @@ impl SyncMarkApp {
                 companion: Companion::default(),
                 bookmark: VirtualBookmark::new(now).state(),
                 in_flight: None,
+                device: None,
+                use_phone_as_bookmark: false,
             },
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
         if let Some(unsent) = saved.in_flight.take() {
             saved.companion.outbox.merge_unsent(unsent);
         }
-        let app = SyncMarkApp { path, state: Mutex::new(saved) };
+        let app = SyncMarkApp { path, state: Mutex::new(saved), receiver: Mutex::new(SyncReceiver::default()) };
         app.save(&app.lock())?;
         Ok(app)
     }
@@ -184,6 +278,9 @@ impl SyncMarkApp {
 
     fn press_at(&self, button: Button, now: i64) -> Result<BookmarkView> {
         let mut s = self.lock();
+        if s.hardware_source() {
+            bail!("the paired SyncMark is the page source; turn on \"Use phone as bookmark\" to use these buttons");
+        }
         let input = match button {
             Button::Up => Input::Up,
             Button::Down => Input::Down,
@@ -202,6 +299,16 @@ impl SyncMarkApp {
         if usize::from(slot) >= SLOTS {
             bail!("slot {slot} does not exist");
         }
+        {
+            let mut s = self.lock();
+            if s.hardware_source() {
+                // Only choosing which slot to look at (and assign books to): no reading time.
+                s.bookmark.slot = slot;
+                s.bookmark.page_since_s = (now_unix() - s.bookmark.epoch_unix).max(0) as u32;
+                self.save(&s)?;
+                return Ok(view_of(&s));
+            }
+        }
         let mut view = self.view();
         while view.slot != slot {
             view = self.press(Button::NextSlot)?;
@@ -214,6 +321,9 @@ impl SyncMarkApp {
     #[frb(sync)]
     pub fn set_page(&self, page: u16) -> Result<BookmarkView> {
         let mut s = self.lock();
+        if s.hardware_source() {
+            bail!("the paired SyncMark is the page source; set the page on the bookmark");
+        }
         let mut state = s.bookmark;
         state.pages[usize::from(state.slot)] = page.clamp(1, syncmark_core::MAX_PAGE);
         state.page_since_s = (now_unix() - state.epoch_unix).max(0) as u32;
@@ -281,6 +391,118 @@ impl SyncMarkApp {
         companion.remote_page(slot, &mut client(&connection, &device_id)).map_err(|e| anyhow!(e))
     }
 
+    // --- SyncMark hardware --------------------------------------------------------------------
+
+    /// Remember the bonded bookmark. `id` is the BLE plugin's identifier (iOS: CoreBluetooth
+    /// UUID, Android: MAC address). Pages then come from the hardware.
+    #[frb(sync)]
+    pub fn pair_device(&self, id: String, name: String) -> Result<BookmarkView> {
+        let mut s = self.lock();
+        let same = s.device.as_ref().is_some_and(|d| d.id == id);
+        if !same {
+            s.device = Some(PairedDevice { id, name, status: None });
+        }
+        s.use_phone_as_bookmark = false;
+        self.save(&s)?;
+        Ok(view_of(&s))
+    }
+
+    /// Forget the paired bookmark (the OS bond is removed by the Dart side). The on-screen
+    /// bookmark becomes the page source again.
+    #[frb(sync)]
+    pub fn unpair_device(&self) -> Result<BookmarkView> {
+        let mut s = self.lock();
+        s.device = None;
+        s.use_phone_as_bookmark = false;
+        self.resume_virtual(&mut s);
+        self.save(&s)?;
+        Ok(view_of(&s))
+    }
+
+    /// Use the on-screen bookmark (`true`) or the paired hardware (`false`) as the page source.
+    #[frb(sync)]
+    pub fn set_use_phone_as_bookmark(&self, enabled: bool) -> Result<BookmarkView> {
+        let mut s = self.lock();
+        if enabled && !s.use_phone_as_bookmark {
+            // Time spent with the hardware as source is not phone reading time.
+            self.resume_virtual(&mut s);
+        }
+        s.use_phone_as_bookmark = enabled;
+        self.save(&s)?;
+        Ok(view_of(&s))
+    }
+
+    fn resume_virtual(&self, s: &mut Saved) {
+        let mut bookmark = VirtualBookmark::restore(s.bookmark);
+        bookmark.resume(now_unix());
+        s.bookmark = bookmark.state();
+    }
+
+    /// A new BLE connection to the bookmark: drop any half-received sync.
+    #[frb(sync)]
+    pub fn begin_hardware_sync(&self) {
+        *self.receiver() = SyncReceiver::default();
+    }
+
+    /// Feed one `frames` notification. When the sync is complete it is accepted into the
+    /// companion and the state file is saved *before* the Ack is returned, so acknowledged
+    /// events are never lost.
+    #[frb(sync)]
+    pub fn receive_frame(&self, frame: Vec<u8>) -> FrameOutcome {
+        self.receive_frame_at(&frame, now_unix())
+    }
+
+    fn receive_frame_at(&self, frame: &[u8], now: i64) -> FrameOutcome {
+        let failed = |error: String| FrameOutcome { control: Some(control_bytes(Control::SyncFailed)), summary: None, error: Some(error) };
+        // Bind first: a guard in the match scrutinee would live through the arms.
+        let received = self.receiver().receive(frame);
+        let completed = match received {
+            Ok(None) => return FrameOutcome { control: None, summary: None, error: None },
+            Ok(Some(completed)) => completed,
+            Err(e) => {
+                *self.receiver() = SyncReceiver::default();
+                return failed(e.to_string());
+            }
+        };
+
+        let mut s = self.lock();
+        let before = (s.companion.clone(), s.device.clone());
+        let accepted = s.companion.accept(&completed, now);
+        let status = HardwareStatus {
+            synced_at: now,
+            slot: completed.status.slot,
+            pages: completed.status.pages.to_vec(),
+            battery_mv: accepted.battery_mv,
+            events: completed.events.len() as u32,
+            dropped_on_device: accepted.dropped_on_device,
+            clock_resets: accepted.clock_resets,
+        };
+        if let Some(device) = s.device.as_mut() {
+            device.status = Some(status);
+        }
+        if let Err(e) = self.save(&s) {
+            // Not saved, so not acknowledged: the bookmark keeps the events and sends them again.
+            (s.companion, s.device) = before;
+            return failed(format!("{e:#}"));
+        }
+        FrameOutcome {
+            control: Some(control_bytes(Control::Ack { count: accepted.ack })),
+            summary: Some(HardwareSyncSummary {
+                events: completed.events.len() as u32,
+                stats_queued: accepted.stats_queued as u32,
+                held: accepted.held as u32,
+                battery_mv: accepted.battery_mv,
+                clock_resets: accepted.clock_resets,
+                dropped_on_device: accepted.dropped_on_device,
+            }),
+            error: None,
+        }
+    }
+
+    fn receiver(&self) -> std::sync::MutexGuard<'_, SyncReceiver> {
+        self.receiver.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Saved> {
         // A panic while holding the lock leaves consistent-enough data; keep going.
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -296,7 +518,13 @@ impl SyncMarkApp {
 
 fn view_of(s: &Saved) -> BookmarkView {
     let slot = s.bookmark.slot;
-    let page = s.bookmark.pages[usize::from(slot)];
+    let hardware_page = s.device.as_ref().and_then(|d| d.status.as_ref()).and_then(|st| st.pages.get(usize::from(slot)).copied());
+    let page = match (s.hardware_source(), hardware_page) {
+        (true, Some(page)) => page,
+        // Paired but never synced: the page is unknown until the first sync; show 1.
+        (true, None) => 1,
+        (false, _) => s.bookmark.pages[usize::from(slot)],
+    };
     let book = s.companion.book(slot);
     let in_flight = s.in_flight.as_ref();
     BookmarkView {
@@ -312,6 +540,14 @@ fn view_of(s: &Saved) -> BookmarkView {
         pending_stats: (s.companion.outbox.pending_stats() + in_flight.map_or(0, Outbox::pending_stats)) as u32,
         pending_progress: (s.companion.outbox.pending_progress().len() + in_flight.map_or(0, |o| o.pending_progress().len())) as u32,
         sync_in_progress: in_flight.is_some(),
+        hardware_source: s.hardware_source(),
+        use_phone_as_bookmark: s.use_phone_as_bookmark,
+        device: s.device.as_ref().map(|d| DeviceView {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            last_sync: d.status.as_ref().map(|st| st.synced_at),
+            status: d.status.clone(),
+        }),
     }
 }
 
@@ -357,6 +593,133 @@ mod tests {
         assert_eq!(app.select_slot(2).unwrap().slot, 2);
         assert!(app.select_slot(9).is_err());
         assert!(app.assign_book("nope".into(), "x".into(), 10, 0).is_err());
+    }
+
+    struct NoDisplay;
+    impl syncmark_core::Display for NoDisplay {
+        fn show(&mut self, _: &syncmark_core::Screen) {}
+    }
+
+    /// The BLE notifications a real bookmark sends on a Sync press.
+    #[derive(Default)]
+    struct Notifications(Vec<Vec<u8>>);
+    impl syncmark_core::Transmitter for Notifications {
+        type Error = ();
+        fn send(&mut self, frame: &[u8]) -> Result<(), ()> {
+            self.0.push(frame.to_vec());
+            Ok(())
+        }
+    }
+
+    fn temp_app(dir: &tempfile::TempDir) -> (SyncMarkApp, String) {
+        let path = dir.path().join("s.json").to_string_lossy().into_owned();
+        (SyncMarkApp::open_at(path.clone(), T0).unwrap(), path)
+    }
+
+    #[test]
+    fn hardware_sync_round_trip_clears_the_bookmark_and_queues_stats() {
+        use syncmark_core::Bookmark;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (app, path) = temp_app(&dir);
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        app.pair_device("AA:BB:CC:DD:EE:FF".into(), "SyncMark".into()).unwrap();
+
+        // The hardware: 30 page turns a minute apart (more than one Events frame), then Sync.
+        let mut bookmark = Bookmark::<64>::new(0);
+        let mut link = Notifications::default();
+        for n in 1..=30 {
+            bookmark.handle(Input::Up, n * 60, &mut NoDisplay, &mut link);
+        }
+        bookmark.set_battery_mv(3900);
+        bookmark.handle(Input::Sync, 30 * 60 + 5, &mut NoDisplay, &mut link);
+        assert_eq!(link.0.len(), 3, "status + 2 events frames");
+        assert_eq!(bookmark.pending().len(), 31);
+
+        // The phone: every notification through the FFI; only the last one completes the sync.
+        app.begin_hardware_sync();
+        let mut outcomes: Vec<FrameOutcome> = link.0.iter().map(|f| app.receive_frame_at(f, T0 + 10_000)).collect();
+        let last = outcomes.pop().unwrap();
+        assert!(outcomes.iter().all(|o| o.control.is_none() && o.error.is_none()));
+        assert!(last.error.is_none(), "{:?}", last.error);
+        let summary = last.summary.unwrap();
+        assert_eq!((summary.events, summary.stats_queued, summary.battery_mv), (31, 31, Some(3900)));
+
+        // Back on the bookmark: the Ack clears what was synced.
+        let control = Control::decode(&last.control.unwrap()).unwrap();
+        assert_eq!(control, Control::Ack { count: 31 });
+        bookmark.handle(control.input(), 30 * 60 + 6, &mut NoDisplay, &mut link);
+        assert!(bookmark.pending().is_empty());
+
+        // The phone saved before acking: a fresh open sees the stats and the hardware status.
+        drop(app);
+        let app = SyncMarkApp::open_at(path, T0 + 20_000).unwrap();
+        let view = app.view();
+        assert_eq!((view.pending_stats, view.pending_progress), (31, 1));
+        assert!(view.hardware_source);
+        assert_eq!(view.page, 31, "the hardware's page, not the on-screen bookmark's");
+        let device = view.device.unwrap();
+        assert_eq!(device.id, "AA:BB:CC:DD:EE:FF");
+        assert_eq!(device.last_sync, Some(T0 + 10_000));
+        let status = device.status.unwrap();
+        assert_eq!((status.pages, status.battery_mv, status.events), (vec![31, 1, 1, 1], Some(3900), 31));
+    }
+
+    #[test]
+    fn undecodable_frame_answers_sync_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        let outcome = app.receive_frame_at(&[9, 9, 9], T0);
+        assert_eq!(outcome.control.as_deref(), Some(&sync_failed_control()[..]));
+        assert_eq!(Control::decode(&sync_failed_control()), Ok(Control::SyncFailed));
+        assert!(outcome.error.is_some() && outcome.summary.is_none());
+        assert_eq!(app.view().pending_stats, 0);
+    }
+
+    #[test]
+    fn unsaved_sync_is_not_acked() {
+        use syncmark_core::Bookmark;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        let mut bookmark = Bookmark::<8>::new(0);
+        let mut link = Notifications::default();
+        bookmark.handle(Input::Up, 60, &mut NoDisplay, &mut link);
+        bookmark.handle(Input::Sync, 120, &mut NoDisplay, &mut link);
+
+        // The state file cannot be written: its directory is gone.
+        drop(dir);
+        let mut last = None;
+        for frame in &link.0 {
+            last = Some(app.receive_frame_at(frame, T0 + 500));
+        }
+        let last = last.unwrap();
+        assert_eq!(Control::decode(&last.control.unwrap()), Ok(Control::SyncFailed));
+        assert!(last.error.is_some());
+        assert_eq!(app.view().pending_stats, 0, "the in-memory accept was rolled back");
+    }
+
+    #[test]
+    fn page_source_follows_pairing_and_the_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        app.press_at(Button::Up, T0 + 60).unwrap();
+        assert!(!app.view().hardware_source);
+
+        let view = app.pair_device("ios-uuid".into(), "SyncMark".into()).unwrap();
+        assert!(view.hardware_source && !view.use_phone_as_bookmark);
+        assert!(app.press_at(Button::Up, T0 + 120).is_err(), "on-screen buttons are off");
+        assert!(app.set_page(5).is_err());
+        assert_eq!(app.select_slot(2).unwrap().slot, 2, "slots can still be chosen");
+        assert_eq!(app.view().pending_stats, 0, "choosing a slot is not reading");
+
+        let view = app.set_use_phone_as_bookmark(true).unwrap();
+        assert!(!view.hardware_source && view.use_phone_as_bookmark);
+        assert!(app.press_at(Button::Up, T0 + 180).is_ok());
+
+        let view = app.unpair_device().unwrap();
+        assert!(view.device.is_none() && !view.hardware_source && !view.use_phone_as_bookmark);
     }
 
     #[test]
