@@ -3,7 +3,9 @@
 //! The task sleeps on GPIO SENSE / PORT events (the low-power way to wake on a pin) or on the
 //! decoder's next deadline (long press, auto-repeat). No polling.
 
-use embassy_futures::select::{Either, select, select4};
+#[cfg(feature = "ble")]
+use embassy_futures::select::select4;
+use embassy_futures::select::{Either, select};
 use embassy_nrf::gpio::Input;
 use embassy_time::Timer;
 use syncmark_core::buttons::{Button, ButtonDecoder};
@@ -15,15 +17,19 @@ use crate::clock;
 const DEBOUNCE_MS: u64 = 20;
 
 /// DK buttons 1-4: Up, Down, Sync, Slot. Active low with internal pull-ups.
+#[cfg_attr(feature = "sim", allow(unused_mut))]
 #[embassy_executor::task]
 pub async fn task(mut pins: [Input<'static>; 4]) {
     let mut decoder = ButtonDecoder::new();
     let mut pressed = [false; 4];
     loop {
+        #[cfg(feature = "ble")]
         let edge = {
             let [up, down, sync, slot] = &mut pins;
             select4(up.wait_for_any_edge(), down.wait_for_any_edge(), sync.wait_for_any_edge(), slot.wait_for_any_edge())
         };
+        #[cfg(feature = "sim")]
+        let edge = crate::sim::wait_for_button_change(&pins, &pressed);
         let by_edge = match decoder.deadline() {
             Some(due) => matches!(select(edge, Timer::at(clock::instant_ms(due))).await, Either::First(_)),
             None => {

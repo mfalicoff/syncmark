@@ -1,8 +1,8 @@
-//! Renode build: text logs on UARTE0 and a loopback "phone".
+//! Renode build: text logs on UARTE0, a loopback "phone" and a flash model.
 //!
 //! Renode's nRF52840 model has no SAADC or NVMC and only an initial BLE radio model, so this build
-//! leaves the SoftDevice Controller out. The rest (buttons, state machine, flash layout, display
-//! driver, refresh policy, sync session) is the same code as on the DK.
+//! leaves the SoftDevice Controller out. The rest (buttons, state machine, flash layout and
+//! diffing, display driver, refresh policy, sync session) is the same code as on the DK.
 
 use core::cell::RefCell;
 use core::fmt::Write;
@@ -11,10 +11,170 @@ use embassy_nrf::uarte::UarteTx;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Instant, Timer};
+use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use syncmark_core::protocol::{self, Control, MAX_FRAME};
 use syncmark_display::Link;
 
 use crate::app::{AppEvent, EVENTS, SESSION, SYNC_REQUEST, SharedBookmark};
+use crate::storage::{MAP_SIZE, MAP_START, QUEUE_START};
+
+/// Flash for Renode, which models the nRF52840's flash as plain writable memory without the NVMC.
+///
+/// Bytes are stored inverted, so Renode's zero-filled memory reads as erased flash (0xFF) and an
+/// erase writes zeros. Writes AND into the existing bits like real NOR flash.
+pub struct SimFlash;
+
+#[derive(Debug)]
+pub struct OutOfBounds;
+
+impl NorFlashError for OutOfBounds {
+    fn kind(&self) -> NorFlashErrorKind {
+        NorFlashErrorKind::OutOfBounds
+    }
+}
+
+impl SimFlash {
+    const START: u32 = QUEUE_START;
+    const END: u32 = MAP_START + MAP_SIZE;
+
+    fn check(offset: u32, len: usize) -> Result<*mut u8, OutOfBounds> {
+        let end = offset.checked_add(len as u32).ok_or(OutOfBounds)?;
+        if offset < Self::START || end > Self::END {
+            return Err(OutOfBounds);
+        }
+        Ok(offset as usize as *mut u8)
+    }
+}
+
+impl ErrorType for SimFlash {
+    type Error = OutOfBounds;
+}
+
+impl ReadNorFlash for SimFlash {
+    const READ_SIZE: usize = 1;
+
+    async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), OutOfBounds> {
+        let base = Self::check(offset, bytes.len())?;
+        for (i, b) in bytes.iter_mut().enumerate() {
+            // SAFETY: inside the storage region, which only this driver touches.
+            *b = !unsafe { base.add(i).read_volatile() };
+        }
+        Ok(())
+    }
+
+    fn capacity(&self) -> usize {
+        Self::END as usize
+    }
+}
+
+impl NorFlash for SimFlash {
+    const WRITE_SIZE: usize = 4;
+    const ERASE_SIZE: usize = 4096;
+
+    async fn erase(&mut self, from: u32, to: u32) -> Result<(), OutOfBounds> {
+        let base = Self::check(from, (to - from) as usize)?;
+        for i in 0..(to - from) as usize {
+            // SAFETY: as in `read`.
+            unsafe { base.add(i).write_volatile(0) };
+        }
+        Ok(())
+    }
+
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), OutOfBounds> {
+        let base = Self::check(offset, bytes.len())?;
+        for (i, b) in bytes.iter().enumerate() {
+            // SAFETY: as in `read`. Stored inverted: clearing bits of the value sets stored bits.
+            unsafe {
+                let p = base.add(i);
+                p.write_volatile(p.read_volatile() | !*b);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MultiwriteNorFlash for SimFlash {}
+
+/// Renode's GPIO model lacks the LATCH / DETECTMODE registers that embassy-nrf's pin wakeups
+/// (SENSE + PORT event) rely on, so the simulation polls pins instead. Sim only: on the DK pins
+/// wake the CPU without polling.
+pub const POLL_MS: u64 = 5;
+
+pub struct PolledInput(pub embassy_nrf::gpio::Input<'static>);
+
+impl embedded_hal::digital::ErrorType for PolledInput {
+    type Error = core::convert::Infallible;
+}
+
+impl embedded_hal_async::digital::Wait for PolledInput {
+    async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
+        while self.0.is_low() {
+            Timer::after_millis(POLL_MS).await;
+        }
+        Ok(())
+    }
+
+    async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
+        while self.0.is_high() {
+            Timer::after_millis(POLL_MS).await;
+        }
+        Ok(())
+    }
+
+    async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
+        self.wait_for_low().await?;
+        self.wait_for_high().await
+    }
+
+    async fn wait_for_falling_edge(&mut self) -> Result<(), Self::Error> {
+        self.wait_for_high().await?;
+        self.wait_for_low().await
+    }
+
+    async fn wait_for_any_edge(&mut self) -> Result<(), Self::Error> {
+        if self.0.is_high() { self.wait_for_low().await } else { self.wait_for_high().await }
+    }
+}
+
+/// Renode's SPI model is the legacy SPI peripheral without EasyDMA (SPIM), so the panel's bus is
+/// a sink in the simulation. The SSD1681 command stream itself is tested on the host
+/// (`crates/syncmark-display`).
+pub struct NullSpi;
+
+impl embedded_hal_async::spi::ErrorType for NullSpi {
+    type Error = core::convert::Infallible;
+}
+
+impl embedded_hal_async::spi::SpiBus<u8> for NullSpi {
+    async fn read(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
+        words.fill(0);
+        Ok(())
+    }
+
+    async fn write(&mut self, _words: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn transfer(&mut self, read: &mut [u8], _write: &[u8]) -> Result<(), Self::Error> {
+        read.fill(0);
+        Ok(())
+    }
+
+    async fn transfer_in_place(&mut self, _words: &mut [u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Wait until some button's level differs from `pressed` (sim stand-in for pin wakeups).
+pub async fn wait_for_button_change(pins: &[embassy_nrf::gpio::Input<'static>; 4], pressed: &[bool; 4]) {
+    while pins.iter().zip(pressed).all(|(pin, &down)| pin.is_low() == down) {
+        Timer::after_millis(POLL_MS).await;
+    }
+}
 
 static UART: Mutex<CriticalSectionRawMutex, RefCell<Option<UarteTx<'static>>>> = Mutex::new(RefCell::new(None));
 

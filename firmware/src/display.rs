@@ -6,7 +6,10 @@
 //! wakes on its own for the daily full refresh. Between updates the panel is in deep sleep.
 
 use embassy_futures::select::{Either, select};
-use embassy_nrf::gpio::{Input, Output};
+#[cfg(feature = "ble")]
+use embassy_nrf::gpio::Input;
+use embassy_nrf::gpio::Output;
+#[cfg(feature = "ble")]
 use embassy_nrf::spim::Spim;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -19,7 +22,19 @@ use syncmark_display::{Framebuffer, View, render};
 
 use crate::clock;
 
-pub type Epd = Ssd1681<ExclusiveDevice<Spim<'static>, Output<'static>, Delay>, Output<'static>, Output<'static>, Input<'static>, Delay>;
+/// The panel's BUSY line.
+#[cfg(feature = "ble")]
+pub type Busy = Input<'static>;
+#[cfg(feature = "sim")]
+pub type Busy = crate::sim::PolledInput;
+
+/// The panel's SPI bus.
+#[cfg(feature = "ble")]
+pub type PanelSpi = Spim<'static>;
+#[cfg(feature = "sim")]
+pub type PanelSpi = crate::sim::NullSpi;
+
+pub type Epd = Ssd1681<ExclusiveDevice<PanelSpi, Output<'static>, Delay>, Output<'static>, Output<'static>, Busy, Delay>;
 
 /// The newest view to show.
 pub static VIEW: Signal<CriticalSectionRawMutex, View> = Signal::new();

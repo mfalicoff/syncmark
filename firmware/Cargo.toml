@@ -21,6 +21,8 @@ embassy-futures = "0.1"
 embassy-embedded-hal = "0.6"
 embedded-hal-bus = { version = "0.3", features = ["async"] }
 embedded-storage-async = "0.4"
+embedded-hal = "1"
+embedded-hal-async = "1"
 sequential-storage = "8"
 
 nrf-sdc = { version = "0.4", default-features = false, features = ["peripheral", "nrf52840"], optional = true }

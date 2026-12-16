@@ -33,7 +33,9 @@ use embassy_executor::Spawner;
 use embassy_nrf::config::{Config, LfclkSource};
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::interrupt::{InterruptExt, Priority};
-use embassy_nrf::spim::{self, Spim};
+use embassy_nrf::spim;
+#[cfg(feature = "ble")]
+use embassy_nrf::spim::Spim;
 use embassy_nrf::{bind_interrupts, interrupt, peripherals};
 use embassy_sync::mutex::Mutex;
 use embassy_time::Delay;
@@ -69,7 +71,7 @@ bind_interrupts!(pub struct Irqs {
 #[cfg(feature = "ble")]
 pub type Flash = nrf_sdc::mpsl::Flash<'static>;
 #[cfg(feature = "sim")]
-pub type Flash = embassy_embedded_hal::adapter::BlockingAsync<embassy_nrf::nvmc::Nvmc<'static>>;
+pub type Flash = sim::SimFlash;
 
 /// SoftDevice Controller memory; the builder logs the exact need if this is too small.
 #[cfg(feature = "ble")]
@@ -137,7 +139,7 @@ async fn main(spawner: Spawner) {
         (flash, controller)
     };
     #[cfg(feature = "sim")]
-    let flash = embassy_embedded_hal::adapter::BlockingAsync::new(embassy_nrf::nvmc::Nvmc::new(p.NVMC));
+    let flash = sim::SimFlash;
 
     static FLASH: StaticCell<FlashMutex<Flash>> = StaticCell::new();
     let flash = FLASH.init(Mutex::new(flash));
@@ -168,16 +170,21 @@ async fn main(spawner: Spawner) {
     }
 
     // --- Display ---------------------------------------------------------------------------
-    let mut spi_config = spim::Config::default();
-    spi_config.frequency = spim::Frequency::M8;
-    let spim = Spim::new_txonly(p.SPI2, Irqs, p.P1_15, p.P1_13, spi_config);
+    #[cfg(feature = "ble")]
+    let spim = {
+        let mut spi_config = spim::Config::default();
+        spi_config.frequency = spim::Frequency::M8;
+        Spim::new_txonly(p.SPI2, Irqs, p.P1_15, p.P1_13, spi_config)
+    };
+    #[cfg(feature = "sim")]
+    let spim = sim::NullSpi;
     let cs = Output::new(p.P1_12, Level::High, OutputDrive::Standard);
     let spi = unwrap(ExclusiveDevice::new(spim, cs, Delay), "spi device");
     let epd = Ssd1681::new(
         spi,
         Output::new(p.P1_11, Level::Low, OutputDrive::Standard),  // DC
         Output::new(p.P1_10, Level::High, OutputDrive::Standard), // RST
-        Input::new(p.P1_14, Pull::None),                          // BUSY
+        busy(Input::new(p.P1_14, Pull::None)),                    // BUSY
         Delay,
     );
     spawner.spawn(unwrap(display::task(epd), "spawn display"));
@@ -207,6 +214,16 @@ async fn main(spawner: Spawner) {
 #[embassy_executor::task]
 async fn mpsl_task(mpsl: &'static nrf_sdc::mpsl::MultiprotocolServiceLayer<'static>) -> ! {
     mpsl.run().await
+}
+
+#[cfg(feature = "ble")]
+fn busy(pin: Input<'static>) -> display::Busy {
+    pin
+}
+
+#[cfg(feature = "sim")]
+fn busy(pin: Input<'static>) -> display::Busy {
+    sim::PolledInput(pin)
 }
 
 /// The chip's factory random address (FICR), as a static random address.

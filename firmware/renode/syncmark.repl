@@ -1,0 +1,19 @@
+// nRF52840 DK as SyncMark uses it: Renode's nRF52840 SoC plus the DK's four buttons, which are
+// active low (pressed = 0 V; the firmware enables the pull-ups).
+using "platforms/cpus/nrf52840.repl"
+
+button_up: Miscellaneous.Button @ gpio0 11
+    invert: true
+    -> gpio0@11
+
+button_down: Miscellaneous.Button @ gpio0 12
+    invert: true
+    -> gpio0@12
+
+button_sync: Miscellaneous.Button @ gpio0 24
+    invert: true
+    -> gpio0@24
+
+button_slot: Miscellaneous.Button @ gpio0 25
+    invert: true
+    -> gpio0@25
