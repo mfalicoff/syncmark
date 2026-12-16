@@ -1,0 +1,70 @@
+[package]
+name = "syncmark-firmware"
+description = "SyncMark firmware for the nRF52840 DK prototype (Embassy)"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+publish = false
+
+# Its own workspace: built for thumbv7em-none-eabihf with its own Cargo.lock (excluded from the root one).
+[workspace]
+
+[dependencies]
+syncmark-core = { path = "../crates/syncmark-core" }
+syncmark-display = { path = "../crates/syncmark-display" }
+
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt"] }
+embassy-time = { version = "0.5" }
+embassy-nrf = { version = "0.11", features = ["nrf52840", "time-driver-rtc1", "gpiote", "rt", "unstable-pac"] }
+embassy-sync = { version = "0.8" }
+embassy-futures = "0.1"
+embassy-embedded-hal = "0.6"
+embedded-hal-bus = { version = "0.3", features = ["async"] }
+embedded-storage-async = "0.4"
+sequential-storage = "8"
+
+nrf-sdc = { version = "0.4", default-features = false, features = ["peripheral", "nrf52840"], optional = true }
+nrf-mpsl = { version = "0.4", default-features = false, features = ["critical-section-impl"], optional = true }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "default-packet-pool-mtu-251"], optional = true }
+bt-hci = { version = "0.10", default-features = false, optional = true }
+
+defmt = { version = "1", optional = true }
+defmt-rtt = { version = "1", optional = true }
+panic-probe = { version = "1", features = ["print-defmt"], optional = true }
+
+cortex-m = { version = "0.7", features = ["inline-asm"] }
+cortex-m-rt = "0.7"
+static_cell = "2"
+heapless = "0.9"
+
+[features]
+default = ["ble"]
+# The real device: BLE through Nordic's SoftDevice Controller (nrf-sdc + nrf-mpsl) and TrouBLE,
+# flash writes scheduled by MPSL, defmt logs over RTT.
+ble = ["rtt", "dep:nrf-sdc", "dep:nrf-mpsl", "dep:trouble-host", "dep:bt-hci"]
+rtt = [
+    "dep:defmt",
+    "dep:defmt-rtt",
+    "dep:panic-probe",
+    "embassy-executor/defmt",
+    "embassy-time/defmt",
+    "embassy-time/defmt-timestamp-uptime",
+    "embassy-nrf/defmt",
+    "embassy-sync/defmt",
+    "nrf-sdc?/defmt",
+    "nrf-mpsl?/defmt",
+    "trouble-host?/defmt",
+    "bt-hci?/defmt",
+]
+# Renode simulation (`--no-default-features --features sim`): no radio, text logs on UARTE0
+# (P0.06, the DK's VCOM pin), flash through the NVMC, a loopback "phone" that acks every sync.
+sim = ["cortex-m/critical-section-single-core"]
+
+[profile.release]
+debug = 2
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+[profile.dev]
+opt-level = "s"

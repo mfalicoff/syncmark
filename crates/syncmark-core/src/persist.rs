@@ -101,7 +101,17 @@ pub struct StoredLog {
 impl StoredLog {
     /// The queue as read back at boot (`events` oldest first).
     pub fn from_events(events: impl IntoIterator<Item = PageEvent>) -> Self {
-        events.into_iter().fold(Self::default(), |s, e| Self { len: s.len + 1, last_start_s: Some(e.start_s) })
+        let mut log = Self::default();
+        for event in events {
+            log.record(&event);
+        }
+        log
+    }
+
+    /// Count one more event read back from the queue (oldest first).
+    pub fn record(&mut self, event: &PageEvent) {
+        self.len += 1;
+        self.last_start_s = Some(event.start_s);
     }
 
     pub fn len(&self) -> usize {
