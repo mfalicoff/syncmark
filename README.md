@@ -18,6 +18,8 @@ Both run the same state machine, so they produce identical page events.
 |---|---|
 | `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format. Runs on the MCU and inside the app. |
 | `crates/syncmark-companion` | Book/slot mapping, reading-time rules, offline outbox, BookOrbit client, virtual bookmark. |
+| `app/rust` (`syncmark_ffi`) | The flutter_rust_bridge API the app calls; saves state to one JSON file. |
+| `app` | Flutter UI: login, virtual bookmark, book picker. |
 
 ## Develop
 
@@ -43,3 +45,7 @@ Books are identified by the kosync document hash (KOReader's partial MD5 of the 
 Reading time counts paper reading only: the gap between page turns, dropping gaps under 3 s
 (flicking) and capping gaps at 10 min (bookmark left open). Progress is pushed only for slots read
 during a sync, so an idle slot never overwrites progress made in the ebook.
+
+## App
+
+`app/` is the Flutter app for iOS and Android; see [app/README.md](app/README.md).
