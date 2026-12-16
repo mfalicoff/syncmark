@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'account.dart';
+import 'ble/bookmark_link.dart';
 import 'screens/bookmark_screen.dart';
 import 'screens/setup_screen.dart';
 import 'src/rust/api/syncmark.dart';
@@ -13,15 +14,24 @@ Future<void> main() async {
   final dir = await getApplicationSupportDirectory();
   final app = SyncMarkApp.open(path: '${dir.path}/syncmark.json');
   final store = SecureAccountStore();
-  runApp(SyncMarkRoot(app: app, store: store, account: await store.load()));
+  runApp(SyncMarkRoot(app: app, store: store, account: await store.load(), link: UniversalBleLink()));
 }
 
 class SyncMarkRoot extends StatefulWidget {
-  const SyncMarkRoot({super.key, required this.app, required this.store, this.account});
+  const SyncMarkRoot({
+    super.key,
+    required this.app,
+    required this.store,
+    this.account,
+    this.link = const NoBookmarkLink(),
+  });
 
   final SyncMarkApp app;
   final AccountStore store;
   final Account? account;
+
+  /// Bluetooth to the SyncMark hardware (a fake in tests).
+  final BookmarkLink link;
 
   @override
   State<SyncMarkRoot> createState() => _SyncMarkRootState();
@@ -42,6 +52,7 @@ class _SyncMarkRootState extends State<SyncMarkRoot> {
           : BookmarkScreen(
               app: widget.app,
               account: account,
+              link: widget.link,
               onSignOut: () async {
                 await widget.store.clear();
                 setState(() => _account = null);

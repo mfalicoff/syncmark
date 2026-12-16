@@ -10,6 +10,14 @@
 	</dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>SyncMark connects to your SyncMark bookmark over Bluetooth to collect your reading progress.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Lets a pending connection to the paired bookmark complete while the app is in the
+		     background (CoreBluetooth wakes the app when the bookmark advertises). -->
+		<string>bluetooth-central</string>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
