@@ -65,7 +65,7 @@ cargo run --release       # flash over the DK's USB (on-board J-Link) and stream
 `firmware/` is its own Cargo workspace (own `Cargo.lock`, excluded from the root workspace), so
 root `cargo test` never builds it for the host.
 
-Release build size (`llvm-size`): **text 255 916 B + data 14 360 B = ~264 KiB of flash**
+Release build size (`llvm-size`): **text 255 932 B + data 14 360 B = ~264 KiB of flash**
 (880 KiB available to code), **data 14 360 B + bss 72 536 B = ~85 KiB of static RAM** of 256 KiB;
 the rest is stack. The largest item is the 4096-event log (48 KiB). Pairing (TrouBLE's
 `security` feature: P-256, AES-CMAC) added ~77 KiB of code.

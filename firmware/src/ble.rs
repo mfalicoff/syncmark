@@ -353,7 +353,11 @@ async fn session(
                         // bonded phone (or the one just paired) may answer a sync.
                         Some(_) if !authorized => event.reject(AttErrorCode::INSUFFICIENT_AUTHENTICATION),
                         Some(Ok(control)) => {
-                            answer.signal(control);
+                            // Only an answer to a sync that started counts (the app's pairing step
+                            // writes SyncFailed just to trigger pairing on iOS).
+                            if sync_started.get() {
+                                answer.signal(control);
+                            }
                             event.accept()
                         }
                         Some(Err(_)) => event.reject(AttErrorCode::VALUE_NOT_ALLOWED),
