@@ -67,13 +67,15 @@ Agreed with the owner:
 7. **Enclosure:** printed frame with a metal back plate: 0.3 mm 304 stainless (see
    [stackup.md](stackup.md)). 5 mm still holds.
 8. **Prototype budget:** about $150, approved.
+9. **Protocol gaps: resolved** on `main` in commit 5c3c221 ("Core: battery level and reset-safe clock
+   in the status frame"):
+   - Status frame v2 carries `battery_mv` (mV, 0 = unknown), so the app can warn about a low battery.
+     The firmware fills it from the SAADC VDDHDIV5 reading (see [parts.md](parts.md)).
+   - Status also carries `resets`, and `Bookmark::saved` / `after_reset` / `clock_floor` let the
+     firmware persist the log to flash and continue the clock after a reset (battery swap,
+     brown-out, firmware update), so events logged before a reset keep correct times.
 
 ## Open questions
 
-1. **Protocol gaps** (to be handled in `syncmark-core` separately, not here):
-   - No battery level in the Status frame; the app cannot warn about a low battery.
-   - Time is seconds since boot. After a reset (battery swap, brown-out, firmware update) the clock
-     restarts at 0, so events logged before the reset get wrong wall-clock times at the next sync.
-     A boot counter or "epoch" in Status/events, or persisting the RTC offset, would fix it.
-2. Who prints the frame (service such as JLC3DP/PCBWay SLA, or an own printer), and who cuts the
+1. Who prints the frame (service such as JLC3DP/PCBWay SLA, or an own printer), and who cuts the
    back plate (laser-cut sheet service)? Affects the 0.6 mm wall assumption.
