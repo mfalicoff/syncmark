@@ -73,6 +73,21 @@ pub struct Bookmark<const N: usize> {
     log_len: usize,
     dropped: u16,
     sync: SyncStatus,
+    /// Times the clock restarted since the last acknowledged sync.
+    resets: u8,
+    /// Last battery reading, 0 if unknown.
+    battery_mv: u16,
+}
+
+/// What the firmware keeps in flash so a reset loses nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Saved<'a> {
+    pub pages: [u16; SLOTS],
+    pub slot: u8,
+    pub page_since_s: u32,
+    pub resets: u8,
+    pub dropped: u16,
+    pub events: &'a [PageEvent],
 }
 
 const EMPTY_EVENT: PageEvent = PageEvent { slot: 0, page: 0, start_s: 0, duration_s: 0 };
@@ -83,8 +98,8 @@ impl<const N: usize> Bookmark<N> {
         Self::restore([1; SLOTS], 0, now_s)
     }
 
-    /// Restore saved state, e.g. from flash after a battery change. `page_since_s` is when the
-    /// current page was reached; pass the current time if it is unknown.
+    /// Restore saved pages without any pending events. `page_since_s` is when the current page
+    /// was reached; pass the current time if it is unknown.
     pub fn restore(pages: [u16; SLOTS], slot: u8, page_since_s: u32) -> Self {
         Self {
             pages: pages.map(|p| p.clamp(1, MAX_PAGE)),
@@ -94,7 +109,49 @@ impl<const N: usize> Bookmark<N> {
             log_len: 0,
             dropped: 0,
             sync: SyncStatus::Idle,
+            resets: 0,
+            battery_mv: 0,
         }
+    }
+
+    /// What to write to flash (after every input that changes it).
+    pub fn saved(&self) -> Saved<'_> {
+        Saved {
+            pages: self.pages,
+            slot: self.slot,
+            page_since_s: self.page_since_s,
+            resets: self.resets,
+            dropped: self.dropped,
+            events: self.pending(),
+        }
+    }
+
+    /// Rebuild the bookmark after a reset (watchdog, firmware update, flat battery).
+    ///
+    /// The hardware clock restarts at zero, so the firmware must continue its seconds count from
+    /// [`Self::clock_floor`] of the returned bookmark: `now_s = clock_floor + seconds since boot`.
+    /// Saved events then keep their order and spacing; only the time spent powered off is lost,
+    /// which the companion learns from the reset count in the next status frame.
+    pub fn after_reset(saved: &Saved<'_>) -> Self {
+        let mut bookmark = Self::restore(saved.pages, saved.slot, saved.page_since_s);
+        let keep = saved.events.len().min(N);
+        let skipped = saved.events.len() - keep;
+        bookmark.log[..keep].copy_from_slice(&saved.events[skipped..]);
+        bookmark.log_len = keep;
+        bookmark.dropped = saved.dropped.saturating_add(skipped as u16);
+        bookmark.resets = saved.resets.saturating_add(1);
+        bookmark
+    }
+
+    /// The latest time this bookmark has recorded; the clock must never run below it.
+    pub fn clock_floor(&self) -> u32 {
+        let last_event_end = self.pending().iter().map(|e| e.start_s.saturating_add(e.duration_s)).max().unwrap_or(0);
+        self.page_since_s.max(last_event_end)
+    }
+
+    /// Record a battery reading to report with the next sync.
+    pub fn set_battery_mv(&mut self, battery_mv: u16) {
+        self.battery_mv = battery_mv;
     }
 
     pub fn pages(&self) -> [u16; SLOTS] {
@@ -145,6 +202,7 @@ impl<const N: usize> Bookmark<N> {
             Input::Acked { count } => {
                 self.drop_oldest(count as usize);
                 self.dropped = 0;
+                self.resets = 0;
                 self.sync = SyncStatus::Synced;
             }
             Input::SyncFailed => self.sync = SyncStatus::Failed,
@@ -193,7 +251,15 @@ impl<const N: usize> Bookmark<N> {
     }
 
     fn send_all<T: Transmitter>(&self, now_s: u32, link: &mut T) -> Result<(), T::Error> {
-        let status = protocol::Status { slot: self.slot, pages: self.pages, now_s, pending: self.log_len as u16, dropped: self.dropped };
+        let status = protocol::Status {
+            slot: self.slot,
+            pages: self.pages,
+            now_s,
+            pending: self.log_len as u16,
+            dropped: self.dropped,
+            resets: self.resets,
+            battery_mv: self.battery_mv,
+        };
         let mut buf = [0u8; protocol::MAX_FRAME];
         link.send(status.encode(&mut buf))?;
         for chunk in self.pending().chunks(protocol::EVENTS_PER_FRAME) {
@@ -358,6 +424,40 @@ mod tests {
         for t in 1..=5 {
             bm.handle(Input::Up, t, &mut d, &mut l);
         }
+        assert_eq!(bm.pending().iter().map(|e| e.page).collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(bm.screen().dropped, 2);
+    }
+
+    #[test]
+    fn reset_keeps_events_and_clock_continues_from_last_record() {
+        let (mut bm, mut d, mut l) = rig::<8>();
+        bm.handle(Input::Up, 100, &mut d, &mut l);
+        bm.handle(Input::Up, 160, &mut d, &mut l);
+        let events: Vec<PageEvent> = bm.pending().to_vec();
+        let saved = Saved { events: &events, ..bm.saved() };
+
+        let mut bm = Bookmark::<8>::after_reset(&saved);
+        assert_eq!(bm.pending(), events.as_slice());
+        assert_eq!(bm.pages()[0], 3);
+        let floor = bm.clock_floor();
+        assert_eq!(floor, 160);
+
+        // 45 s after boot on the continued clock.
+        bm.set_battery_mv(3912);
+        bm.handle(Input::Sync, floor + 45, &mut d, &mut l);
+        let Ok(Frame::Status(status)) = decode(&l.frames[0]) else { panic!() };
+        assert_eq!((status.resets, status.battery_mv, status.now_s, status.pending), (1, 3912, 205, 3));
+
+        bm.handle(Input::Acked { count: 3 }, floor + 46, &mut d, &mut l);
+        assert_eq!(bm.saved().resets, 0, "a completed sync re-anchors the clock");
+    }
+
+    #[test]
+    fn reset_with_more_saved_events_than_room_keeps_newest() {
+        let events: Vec<PageEvent> =
+            (0..5).map(|n| PageEvent { slot: 0, page: n + 1, start_s: u32::from(n) * 10, duration_s: 10 }).collect();
+        let saved = Saved { pages: [6, 1, 1, 1], slot: 0, page_since_s: 50, resets: 0, dropped: 0, events: &events };
+        let bm = Bookmark::<3>::after_reset(&saved);
         assert_eq!(bm.pending().iter().map(|e| e.page).collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(bm.screen().dropped, 2);
     }

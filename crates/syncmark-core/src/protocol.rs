@@ -2,7 +2,8 @@
 //!
 //! All integers are little-endian. Every frame starts with `[VERSION, kind]`.
 //!
-//! - Status (`kind = 1`): `slot u8, pages [u16; SLOTS], now_s u32, pending u16, dropped u16`
+//! - Status (`kind = 1`): `slot u8, pages [u16; SLOTS], now_s u32, pending u16, dropped u16,
+//!   resets u8, battery_mv u16`
 //! - Events (`kind = 2`): `count u8`, then `count` events of `slot u8, page u16, start_s u32, duration_s u32`
 //!
 //! A sync is one Status frame followed by Events frames holding the `pending` events in order.
@@ -10,7 +11,8 @@
 use crate::SLOTS;
 use crate::bookmark::PageEvent;
 
-pub const VERSION: u8 = 1;
+/// Version 2 added `resets` and `battery_mv` to Status.
+pub const VERSION: u8 = 2;
 /// Largest frame; fits the 244-byte payload of a 247-byte BLE ATT MTU.
 pub const MAX_FRAME: usize = 244;
 const KIND_STATUS: u8 = 1;
@@ -18,7 +20,7 @@ const KIND_EVENTS: u8 = 2;
 const EVENT_LEN: usize = 11;
 const EVENTS_HEADER: usize = 3;
 pub const EVENTS_PER_FRAME: usize = (MAX_FRAME - EVENTS_HEADER) / EVENT_LEN;
-const STATUS_LEN: usize = 2 + 1 + 2 * SLOTS + 4 + 2 + 2;
+const STATUS_LEN: usize = 2 + 1 + 2 * SLOTS + 4 + 2 + 2 + 1 + 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -29,6 +31,11 @@ pub struct Status {
     pub now_s: u32,
     pub pending: u16,
     pub dropped: u16,
+    /// Clock restarts since the last acknowledged sync. When non-zero, events recorded before
+    /// the reset are placed too late by however long the bookmark was off.
+    pub resets: u8,
+    /// Battery voltage in millivolts, 0 if unknown.
+    pub battery_mv: u16,
 }
 
 impl Status {
@@ -44,6 +51,8 @@ impl Status {
         buf[i..i + 4].copy_from_slice(&self.now_s.to_le_bytes());
         buf[i + 4..i + 6].copy_from_slice(&self.pending.to_le_bytes());
         buf[i + 6..i + 8].copy_from_slice(&self.dropped.to_le_bytes());
+        buf[i + 8] = self.resets;
+        buf[i + 9..i + 11].copy_from_slice(&self.battery_mv.to_le_bytes());
         &buf[..STATUS_LEN]
     }
 }
@@ -137,6 +146,8 @@ pub fn decode(frame: &[u8]) -> Result<Frame<'_>, DecodeError> {
                 now_s: u32::from_le_bytes([frame[i], frame[i + 1], frame[i + 2], frame[i + 3]]),
                 pending: u16_at(i + 4),
                 dropped: u16_at(i + 6),
+                resets: frame[i + 8],
+                battery_mv: u16_at(i + 9),
             }))
         }
         KIND_EVENTS => {
@@ -157,7 +168,7 @@ mod tests {
 
     #[test]
     fn status_round_trips() {
-        let s = Status { slot: 2, pages: [1, 250, 9999, 7], now_s: 123_456, pending: 42, dropped: 3 };
+        let s = Status { slot: 2, pages: [1, 250, 9999, 7], now_s: 123_456, pending: 42, dropped: 3, resets: 2, battery_mv: 3700 };
         let mut buf = [0; MAX_FRAME];
         let bytes = s.encode(&mut buf);
         assert_eq!(decode(bytes), Ok(Frame::Status(s)));

@@ -92,6 +92,10 @@ pub struct Accepted {
     pub progress_queued: Vec<u8>,
     /// Events the bookmark lost because its log was full.
     pub dropped_on_device: u16,
+    /// Battery voltage the bookmark reported, if it measures one.
+    pub battery_mv: Option<u16>,
+    /// Resets since the last sync; when non-zero, earlier reading times are approximate.
+    pub clock_resets: u8,
 }
 
 impl Companion {
@@ -126,7 +130,13 @@ impl Companion {
     /// so an idle slot never overwrites progress made in the ebook or audiobook.
     pub fn accept(&mut self, sync: &CompletedSync, now_unix: i64) -> Accepted {
         let boot_unix = now_unix - i64::from(sync.status.now_s);
-        let mut accepted = Accepted { ack: sync.events.len() as u16, dropped_on_device: sync.status.dropped, ..Default::default() };
+        let mut accepted = Accepted {
+            ack: sync.events.len() as u16,
+            dropped_on_device: sync.status.dropped,
+            battery_mv: (sync.status.battery_mv > 0).then_some(sync.status.battery_mv),
+            clock_resets: sync.status.resets,
+            ..Default::default()
+        };
         let mut read = [false; SLOTS];
 
         for event in &sync.events {
@@ -193,13 +203,16 @@ mod tests {
     }
 
     fn sync(pages: [u16; SLOTS], now_s: u32, events: Vec<PageEvent>) -> CompletedSync {
-        CompletedSync { status: Status { slot: 0, pages, now_s, pending: events.len() as u16, dropped: 0 }, events }
+        CompletedSync {
+            status: Status { slot: 0, pages, now_s, pending: events.len() as u16, dropped: 0, resets: 0, battery_mv: 0 },
+            events,
+        }
     }
 
     #[test]
     fn receiver_reassembles_frames() {
         let events: Vec<PageEvent> = (0..30).map(|n| ev(0, n + 1, u32::from(n) * 60, 60)).collect();
-        let status = Status { slot: 0, pages: [31, 1, 1, 1], now_s: 1800, pending: 30, dropped: 0 };
+        let status = Status { slot: 0, pages: [31, 1, 1, 1], now_s: 1800, pending: 30, dropped: 0, resets: 0, battery_mv: 0 };
         let mut buf = [0u8; MAX_FRAME];
         let mut rx = SyncReceiver::default();
         assert_eq!(rx.receive(status.encode(&mut buf)), Ok(None));
@@ -228,6 +241,7 @@ mod tests {
         let s = sync([51, 80, 1, 1], 1000, vec![ev(0, 50, 900, 100)]);
         let a = c.accept(&s, NOW);
         assert_eq!((a.ack, a.stats_queued, a.progress_queued.clone()), (1, 1, vec![0]));
+        assert_eq!((a.battery_mv, a.clock_resets), (None, 0));
 
         let mut backend = MemoryBackend::default();
         c.outbox.flush(&mut backend);

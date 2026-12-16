@@ -10,7 +10,7 @@
 pub mod bookmark;
 pub mod protocol;
 
-pub use bookmark::{Bookmark, Display, Input, PageEvent, Screen, SyncStatus, Transmitter};
+pub use bookmark::{Bookmark, Display, Input, PageEvent, Saved, Screen, SyncStatus, Transmitter};
 
 /// Number of book slots a bookmark holds.
 pub const SLOTS: usize = 4;
