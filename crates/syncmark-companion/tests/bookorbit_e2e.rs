@@ -1,0 +1,211 @@
+//! End-to-end tests against a real BookOrbit started by `e2e/bookorbit.sh up`.
+//!
+//! Ignored by default. Run with:
+//!   source e2e/.state/env && cargo test -p syncmark-companion --test bookorbit_e2e -- --ignored --test-threads=1
+
+use std::fs::File;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use syncmark_companion::koreader_hash::partial_md5;
+use syncmark_companion::{
+    Book, BookOrbitClient, Companion, CompletedSync, Credentials, DeviceInfo, ProgressSync, SyncReceiver, VirtualBookmark,
+};
+use syncmark_core::{Bookmark, Display, Input, Screen, Transmitter};
+
+const TOTAL_PAGES: u16 = 300;
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name} not set: run e2e/bookorbit.sh up and source e2e/.state/env"))
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+fn client(device_id: &str) -> BookOrbitClient {
+    BookOrbitClient::new(
+        &env("BOOKORBIT_URL"),
+        Credentials::from_password(&env("KOSYNC_USER"), &env("KOSYNC_PASSWORD")),
+        DeviceInfo { name: "SyncMark".into(), id: device_id.into(), model: "e2e".into() },
+    )
+}
+
+fn book() -> Book {
+    Book::new(&env("BOOK_HASH"), "SyncMark Test Book", TOTAL_PAGES).unwrap()
+}
+
+/// Admin API: total reading time BookOrbit has recorded for the test book.
+fn total_reading_seconds() -> i64 {
+    admin_sessions()["stats"]["totalSeconds"].as_i64().expect("stats.totalSeconds")
+}
+
+/// Admin API: reading sessions BookOrbit derived for the test book.
+fn admin_sessions() -> serde_json::Value {
+    // BookOrbit allows 5 logins a minute, so log in once per test binary.
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let base = env("BOOKORBIT_URL");
+    let token = TOKEN.get_or_init(|| {
+        ureq::post(&format!("{base}/api/v1/auth/login"))
+            .send_json(serde_json::json!({"username": env("BOOKORBIT_ADMIN_USER"), "password": env("BOOKORBIT_ADMIN_PASSWORD")}))
+            .expect("admin login (rate-limited to 5 a minute)")
+            .into_json::<serde_json::Value>()
+            .unwrap()["accessToken"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    ureq::get(&format!("{base}/api/v1/books/1/sessions"))
+        .set("authorization", &format!("Bearer {token}"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn bookorbit_hash_is_koreaders_partial_md5() {
+    assert_eq!(partial_md5(File::open(env("BOOK_FILE")).unwrap()).unwrap(), env("BOOK_HASH"));
+}
+
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn login_and_catalog_find_the_book() {
+    let c = client("syncmark-e2e-catalog");
+    c.authorize().unwrap();
+    let page = c.catalog_page(None).unwrap();
+    assert!(page.items.iter().any(|b| b.document() == Some(env("BOOK_HASH").as_str())), "{page:?}");
+}
+
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn virtual_bookmark_session_reaches_bookorbit() {
+    let before = total_reading_seconds();
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book()));
+    // Read pages 1-20 at 90 s each, starting an hour ago.
+    let start = now() - 3600;
+    let mut bookmark = VirtualBookmark::new(start);
+    for n in 1..=20 {
+        bookmark.press(Input::Up, start + n * 90, &mut companion).unwrap();
+    }
+
+    let mut c = client("syncmark-e2e-virtual");
+    let report = companion.outbox.flush(&mut c);
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(report.unmatched.is_empty(), "BookOrbit did not recognise the book: {:?}", report.unmatched);
+    assert_eq!((report.stats_sent, report.progress_sent), (20, 1));
+
+    let remote = c.pull_progress(&env("BOOK_HASH")).unwrap().expect("progress stored");
+    assert!((remote.percentage - 21.0 / f64::from(TOTAL_PAGES)).abs() < 1e-6, "{remote:?}");
+    assert_eq!(companion.remote_page(0, &mut c).unwrap(), Some(21));
+
+    assert_eq!(total_reading_seconds() - before, 20 * 90, "BookOrbit recorded the reading time");
+}
+
+struct NoDisplay;
+impl Display for NoDisplay {
+    fn show(&mut self, _: &Screen) {}
+}
+
+#[derive(Default)]
+struct Collect(Vec<Vec<u8>>);
+impl Transmitter for Collect {
+    type Error = ();
+    fn send(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.0.push(frame.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn firmware_state_machine_sync_reaches_bookorbit() {
+    let before = total_reading_seconds();
+    // The same state machine the firmware runs, clocked from "boot" two hours ago.
+    let boot = now() - 7200;
+    let mut bm = Bookmark::<64>::restore([100, 1, 1, 1], 0, 0);
+    let (mut display, mut link) = (NoDisplay, Collect::default());
+    for n in 1..=10u32 {
+        bm.handle(Input::Up, n * 120, &mut display, &mut link);
+    }
+    bm.set_battery_mv(3810);
+    let sync_at = 10 * 120 + 30;
+    bm.handle(Input::Sync, sync_at, &mut display, &mut link);
+
+    // Phone side: reassemble the frames, accept, flush to BookOrbit, ack.
+    let mut rx = SyncReceiver::default();
+    let mut done: Option<CompletedSync> = None;
+    for frame in &link.0 {
+        done = rx.receive(frame).unwrap().or(done);
+    }
+    let sync = done.expect("complete sync");
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book()));
+    let accepted = companion.accept(&sync, boot + i64::from(sync_at));
+    assert_eq!((accepted.battery_mv, accepted.ack), (Some(3810), 11));
+
+    let report = companion.outbox.flush(&mut client("syncmark-e2e-hardware"));
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(report.unmatched.is_empty());
+    assert_eq!((report.stats_sent, report.progress_sent), (11, 1));
+
+    bm.handle(Input::Acked { count: accepted.ack }, sync_at + 1, &mut display, &mut link);
+    assert!(bm.pending().is_empty());
+
+    let remote = client("syncmark-e2e-hardware").pull_progress(&env("BOOK_HASH")).unwrap().unwrap();
+    assert!((remote.percentage - 110.0 / f64::from(TOTAL_PAGES)).abs() < 1e-6, "{remote:?}");
+    assert_eq!(total_reading_seconds() - before, 10 * 120 + 30);
+}
+
+/// Frames the Renode simulation of the real firmware logged (`firmware/renode/export_frames.robot`).
+fn frames_from_uart_log(path: &str) -> Vec<Vec<u8>> {
+    let log = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
+    log.lines()
+        .filter_map(|line| {
+            let rest = line.split("sim link: frame ").nth(1)?;
+            let (len, hex) = rest.split_once(" bytes) ")?;
+            let len: usize = len.split('(').nth(1)?.parse().ok()?;
+            let bytes: Vec<u8> = (0..hex.trim().len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+            assert_eq!(bytes.len(), len, "truncated frame in {path}: {line}");
+            Some(bytes)
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs a running BookOrbit and SIM_UART_LOG from the Renode export run"]
+fn renode_firmware_sync_reaches_bookorbit() {
+    let Ok(path) = std::env::var("SIM_UART_LOG") else {
+        eprintln!("SIM_UART_LOG not set; skipping (see e2e/README.md)");
+        return;
+    };
+    let frames = frames_from_uart_log(&path);
+    let before = total_reading_seconds();
+    assert!(frames.len() >= 2, "no sync in {path}");
+
+    let mut rx = SyncReceiver::default();
+    let mut done = None;
+    for frame in &frames {
+        done = rx.receive(frame).unwrap().or(done);
+    }
+    let sync = done.expect("the simulated firmware sent a complete sync");
+    // 12 Up presses 20 s apart in virtual time, then Sync 20 s later: 13 events, page 13.
+    assert_eq!((sync.status.pages[0], sync.events.len()), (13, 13));
+
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book()));
+    let accepted = companion.accept(&sync, now());
+    assert_eq!((accepted.ack, accepted.stats_queued), (13, 13));
+
+    let mut c = client("syncmark-e2e-renode");
+    let report = companion.outbox.flush(&mut c);
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(report.unmatched.is_empty());
+    assert_eq!((report.stats_sent, report.progress_sent), (13, 1));
+    let remote = c.pull_progress(&env("BOOK_HASH")).unwrap().unwrap();
+    assert!((remote.percentage - 13.0 / f64::from(TOTAL_PAGES)).abs() < 1e-6, "{remote:?}");
+    let logged: i64 = sync.events.iter().map(|e| i64::from(e.duration_s)).sum();
+    assert!((255..=265).contains(&logged), "about 13 pages at 20 s of virtual time, got {logged}");
+    assert_eq!(total_reading_seconds() - before, logged, "BookOrbit recorded exactly what the firmware logged");
+}

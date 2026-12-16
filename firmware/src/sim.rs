@@ -184,7 +184,8 @@ pub fn init_log(uart: UarteTx<'static>) {
 
 /// One log line: `[seconds.millis] LEVEL message`.
 pub fn log(level: &str, args: core::fmt::Arguments<'_>) {
-    let mut line: heapless::String<160> = heapless::String::new();
+    // Room for a full sync frame as hex (see log_frame) plus the prefix.
+    let mut line: heapless::String<{ 2 * protocol::MAX_FRAME + 64 }> = heapless::String::new();
     let ms = Instant::now().as_millis();
     let _ = write!(line, "[{:>4}.{:03}] {} ", ms / 1000, ms % 1000, level);
     let _ = line.write_fmt(args);
@@ -242,11 +243,12 @@ pub async fn link_task(bookmark: &'static SharedBookmark) {
     }
 }
 
+/// Logs the whole frame as hex, so a captured UART log can be replayed into the companion
+/// (see e2e/README.md).
 fn log_frame(index: usize, frame: &[u8]) {
-    let mut hex: heapless::String<128> = heapless::String::new();
-    for b in frame.iter().take(60) {
+    let mut hex: heapless::String<{ 2 * protocol::MAX_FRAME }> = heapless::String::new();
+    for b in frame {
         let _ = write!(hex, "{:02x}", b);
     }
-    let more = if frame.len() > 60 { "..." } else { "" };
-    info!("sim link: frame {} ({} bytes) {}{}", index, frame.len(), hex.as_str(), more);
+    info!("sim link: frame {} ({} bytes) {}", index, frame.len(), hex.as_str());
 }

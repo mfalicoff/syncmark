@@ -3,3 +3,7 @@
 /result
 .direnv/
 .claude/
+firmware/log.html
+firmware/report.html
+firmware/robot_output.xml
+e2e/.state/

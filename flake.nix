@@ -39,6 +39,18 @@
             fi
           '';
         };
+
+        # End-to-end tests against a containerised BookOrbit (see e2e/README.md):
+        # `nix develop .#e2e`.
+        e2e = pkgs.mkShell {
+          packages = with pkgs; [
+            curl
+            zip
+            (python3.withPackages (p: [ p.playwright ]))
+          ];
+          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+        };
       });
 
       formatter = forAll (pkgs: pkgs.nixfmt-rfc-style);
