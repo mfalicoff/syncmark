@@ -27,7 +27,7 @@ sequential-storage = "8"
 
 nrf-sdc = { version = "0.4", default-features = false, features = ["peripheral", "nrf52840"], optional = true }
 nrf-mpsl = { version = "0.4", default-features = false, features = ["critical-section-impl"], optional = true }
-trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "default-packet-pool", "default-packet-pool-mtu-251"], optional = true }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool", "default-packet-pool-mtu-251"], optional = true }
 bt-hci = { version = "0.10", default-features = false, optional = true }
 
 defmt = { version = "1", optional = true }

@@ -6,8 +6,19 @@
 //!   notification;
 //! - `control` (write with response): one `protocol::Control` message (Ack / SyncFailed).
 //!
-//! The radio is off except while a sync runs: a Sync press advertises for [`ADVERTISE_FOR`];
-//! the first phone to connect and subscribe gets the frames; its Ack ends the connection.
+//! Both require an authenticated (passkey-paired) encrypted link at the ATT level, and on top
+//! of that `syncmark_core::pairing::LinkGuard` only lets the *bonded* phone sync: frames are
+//! sent and Control writes accepted only once the link is encrypted with the stored bond.
+//!
+//! The radio is off except while a sync or a pairing runs:
+//!
+//! - a Sync press advertises for [`ADVERTISE_FOR`]; the bonded phone connects, re-encrypts with
+//!   its bond, subscribes and gets the frames; its Ack ends the connection;
+//! - the pairing gesture forgets the bond and advertises for [`ADVERTISE_FOR`]; the first phone
+//!   to complete LE Secure Connections passkey entry (the passkey is on the e-paper) with
+//!   bonding becomes the bonded phone. If it then subscribes, it gets a sync as well.
+
+use core::cell::Cell;
 
 use embassy_futures::join::join;
 use embassy_futures::select::{Either, select};
@@ -16,22 +27,29 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use nrf_sdc::SoftdeviceController;
 use static_cell::StaticCell;
+use syncmark_core::pairing::{LinkEvent, LinkGuard, Mode, Verdict};
+use syncmark_core::persist::BondRecord;
 use syncmark_core::protocol::{self, Control, MAX_FRAME};
-use syncmark_display::Link;
+use syncmark_display::{Link, Pairing};
 use trouble_host::prelude::*;
+use trouble_host::{BondInformation, Identity, IdentityResolvingKey, LongTermKey};
 
-use crate::app::{AppEvent, EVENTS, SESSION, SYNC_REQUEST, SharedBookmark};
+use crate::app::{AppEvent, EVENTS, PAIR_REQUEST, SESSION, SYNC_REQUEST, SharedBookmark};
 
-/// How long a Sync press advertises before giving up.
+/// How long a Sync press or the pairing gesture advertises before giving up.
 pub const ADVERTISE_FOR: Duration = Duration::from_secs(60);
-/// After connecting, how long the phone has to subscribe to `frames`.
+/// After connecting, how long the phone has to subscribe to `frames` (sync mode).
 const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// In pairing mode the reader also has to type the passkey.
+const PAIRING_TIMEOUT: Duration = Duration::from_secs(60);
 /// After the last frame, how long the phone has to answer on `control`.
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to wait for the phone's MTU exchange once it subscribed.
 const MTU_GRACE: Duration = Duration::from_secs(1);
 /// ATT MTU the frames are sized for (244-byte notifications).
 const WANTED_ATT_MTU: u16 = 247;
+/// How long "PAIRED" / "PAIRING FAILED" / "NOT PAIRED" stay on screen.
+const PAIRING_RESULT_FOR: Duration = Duration::from_secs(5);
 
 pub const DEVICE_NAME: &str = "SyncMark";
 /// The service UUID as advertised (little-endian bytes of 5b1d0001-6a1f-4c3e-9c2b-53796e634d6b).
@@ -40,6 +58,9 @@ const SERVICE_UUID_LE: [u8; 16] = [0x6b, 0x4d, 0x63, 0x6e, 0x79, 0x53, 0x2b, 0x9
 const CONNECTIONS_MAX: usize = 1;
 /// Signalling + ATT.
 const L2CAP_CHANNELS_MAX: usize = 2;
+const ADV_SETS: usize = 1;
+/// One user, one phone.
+const BONDS_MAX: usize = 1;
 
 #[gatt_server]
 pub struct Server {
@@ -48,21 +69,42 @@ pub struct Server {
 
 #[gatt_service(uuid = "5b1d0001-6a1f-4c3e-9c2b-53796e634d6b")]
 pub struct SyncMarkService {
-    /// Status and Events frames, one per notification.
-    #[characteristic(uuid = "5b1d0002-6a1f-4c3e-9c2b-53796e634d6b", notify)]
+    /// Status and Events frames, one per notification. Subscribing needs an authenticated link.
+    #[characteristic(uuid = "5b1d0002-6a1f-4c3e-9c2b-53796e634d6b", notify, permissions(authenticated))]
     pub frames: heapless::Vec<u8, MAX_FRAME>,
-    /// One Control message from the phone.
-    #[characteristic(uuid = "5b1d0003-6a1f-4c3e-9c2b-53796e634d6b", write)]
+    /// One Control message from the phone. Writing needs an authenticated link.
+    #[characteristic(uuid = "5b1d0003-6a1f-4c3e-9c2b-53796e634d6b", write, permissions(authenticated))]
     pub control: heapless::Vec<u8, { protocol::MAX_CONTROL }>,
 }
 
-type Resources = HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX>;
+type Resources = HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, ADV_SETS, BONDS_MAX>;
+type BleStack = Stack<'static, SoftdeviceController<'static>, DefaultPacketPool>;
 
+/// `address`: the static random address (the same on every boot, so the bonded phone finds the
+/// bookmark again). `bond`: the paired phone from flash.
 #[embassy_executor::task]
-pub async fn task(controller: SoftdeviceController<'static>, address: [u8; 6], bookmark: &'static SharedBookmark) {
+pub async fn task(
+    controller: SoftdeviceController<'static>,
+    address: [u8; 6],
+    bookmark: &'static SharedBookmark,
+    bond: Option<BondRecord>,
+) {
     static RESOURCES: StaticCell<Resources> = StaticCell::new();
+    static STACK: StaticCell<BleStack> = StaticCell::new();
     let resources = RESOURCES.init(HostResources::new());
-    let stack = trouble_host::new(controller, resources).set_random_address(Address::random(address)).build();
+    let stack: &'static BleStack = STACK.init(
+        trouble_host::new(controller, resources)
+            .set_random_address(Address::random(address))
+            // A display and no keyboard: the bookmark shows the passkey, the phone types it.
+            .set_io_capabilities(IoCapabilities::DisplayOnly)
+            .build(),
+    );
+    if let Some(bond) = bond {
+        match stack.add_bond_information(bond_information(&bond)) {
+            Ok(()) => info!("ble: bonded phone restored"),
+            Err(_) => warn!("ble: could not restore the bond"),
+        }
+    }
     let mut runner = stack.runner();
     let mut peripheral = stack.peripheral();
     let server = match Server::new_with_config(GapConfig::default(DEVICE_NAME)) {
@@ -80,36 +122,120 @@ pub async fn task(controller: SoftdeviceController<'static>, address: [u8; 6], b
     };
     let syncs = async {
         loop {
-            SYNC_REQUEST.wait().await;
+            let mode = match select(SYNC_REQUEST.wait(), PAIR_REQUEST.wait()).await {
+                Either::First(()) => Mode::Sync,
+                Either::Second(()) => Mode::Pairing,
+            };
+            match mode {
+                Mode::Sync if !has_bond(stack) => {
+                    info!("ble: no paired phone; hold Up + Down for 5 s to pair");
+                    show_pairing_result(Pairing::NotPaired).await;
+                    continue;
+                }
+                Mode::Sync => {}
+                Mode::Pairing => {
+                    forget_bonds(stack);
+                    pairing(Some(Pairing::Waiting)).await;
+                }
+            }
+
             report(Link::Searching).await;
-            let control = match with_timeout(ADVERTISE_FOR, advertise(&mut peripheral, &server)).await {
+            let outcome = match with_timeout(ADVERTISE_FOR, advertise(&mut peripheral, &server)).await {
                 Err(_) => {
                     info!("ble: no phone within {} s", ADVERTISE_FOR.as_secs());
-                    Control::SyncFailed
+                    Outcome::failed()
                 }
                 Ok(Err(_)) => {
                     warn!("ble: advertising failed");
-                    Control::SyncFailed
+                    Outcome::failed()
                 }
                 Ok(Ok(conn)) => {
                     report(Link::Connected).await;
-                    let result = session(&stack, &server, &conn, bookmark).await;
+                    let outcome = session(stack, &server, &conn, bookmark, mode).await;
                     conn.raw().disconnect();
-                    result.unwrap_or_else(|reason| {
-                        warn!("ble: sync failed ({})", reason);
-                        Control::SyncFailed
-                    })
+                    outcome
                 }
             };
-            EVENTS.send(AppEvent::Control(control)).await;
+
+            if let Some(reason) = outcome.error {
+                warn!("ble: {} ended: {}", mode_name(mode), reason);
+            }
+            // Sync mode always answers the bookmark (an Ack, or SyncFailed to keep the events);
+            // pairing mode only if a sync actually started.
+            if mode == Mode::Sync || outcome.sync_started {
+                EVENTS.send(AppEvent::Control(outcome.control.unwrap_or(Control::SyncFailed))).await;
+            }
             report(Link::Off).await;
+            if mode == Mode::Pairing {
+                show_pairing_result(if outcome.paired { Pairing::Paired } else { Pairing::Failed }).await;
+            }
         }
     };
     join(host, syncs).await;
 }
 
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Sync => "sync",
+        Mode::Pairing => "pairing",
+    }
+}
+
 async fn report(link: Link) {
     EVENTS.send(AppEvent::Link(link)).await;
+}
+
+async fn pairing(screen: Option<Pairing>) {
+    EVENTS.send(AppEvent::Pairing(screen)).await;
+}
+
+/// Show a pairing result for a few seconds, then the page again. A new Sync press or pairing
+/// gesture cuts it short.
+async fn show_pairing_result(result: Pairing) {
+    pairing(Some(result)).await;
+    Timer::after(PAIRING_RESULT_FOR).await;
+    pairing(None).await;
+}
+
+fn has_bond(stack: &BleStack) -> bool {
+    stack.with_bond_information(|bonds| !bonds.is_empty())
+}
+
+fn forget_bonds(stack: &BleStack) {
+    let mut identities: heapless::Vec<Identity, BONDS_MAX> = heapless::Vec::new();
+    stack.with_bond_information(|bonds| {
+        for bond in bonds {
+            let _ = identities.push(bond.identity);
+        }
+    });
+    for identity in identities {
+        if stack.remove_bond_information(identity).is_err() {
+            warn!("ble: could not remove a bond");
+        }
+    }
+}
+
+/// Flash record to TrouBLE bond.
+fn bond_information(bond: &BondRecord) -> BondInformation {
+    let identity = Identity {
+        addr: Address::new(AddrKind(bond.peer_addr_kind), BdAddr::new(bond.peer_addr)),
+        irk: bond.peer_irk.and_then(IdentityResolvingKey::new),
+    };
+    let level = if bond.authenticated { SecurityLevel::EncryptedAuthenticated } else { SecurityLevel::Encrypted };
+    BondInformation::new(identity, LongTermKey::new(bond.ltk), level, true)
+}
+
+/// TrouBLE bond to flash record.
+fn bond_record(bond: &BondInformation) -> BondRecord {
+    let mut peer_addr = [0u8; 6];
+    peer_addr.copy_from_slice(bond.identity.addr.addr.raw());
+    BondRecord {
+        peer_addr_kind: bond.identity.addr.kind.into_inner(),
+        peer_addr,
+        peer_irk: bond.identity.irk.map(|irk| u128::from(&irk)),
+        ltk: u128::from(&bond.ltk),
+        authenticated: bond.security_level.authenticated(),
+    }
 }
 
 async fn advertise<'v, 's, C: Controller>(
@@ -140,13 +266,31 @@ async fn advertise<'v, 's, C: Controller>(
     Ok(conn)
 }
 
-/// One sync over an open connection. Returns the phone's Control answer.
+/// How one connection ended.
+struct Outcome {
+    /// The phone's answer, if the sync got that far.
+    control: Option<Control>,
+    /// `Bookmark::start_sync` ran, so the bookmark expects a Control answer.
+    sync_started: bool,
+    /// Pairing mode: a new bond was stored.
+    paired: bool,
+    error: Option<&'static str>,
+}
+
+impl Outcome {
+    fn failed() -> Self {
+        Self { control: None, sync_started: false, paired: false, error: None }
+    }
+}
+
+/// One connection: security, then (once authorized and subscribed) a sync.
 async fn session(
-    stack: &Stack<'_, SoftdeviceController<'static>, DefaultPacketPool>,
+    stack: &BleStack,
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     bookmark: &'static SharedBookmark,
-) -> Result<Control, &'static str> {
+    mode: Mode,
+) -> Outcome {
     // Bigger link-layer packets (data length extension) and the 2M PHY; the phone may refuse.
     if conn.raw().update_data_length(stack, 251, 2120).await.is_err() {
         warn!("ble: data length extension refused");
@@ -154,14 +298,48 @@ async fn session(
     if conn.raw().set_phy(stack, PhyKind::Le2M).await.is_err() {
         warn!("ble: 2M PHY refused");
     }
+    // Only pairing mode may create a bond. A Security Request asks the phone to encrypt with its
+    // bond (sync) or to pair (pairing mode) straight away rather than on its first ATT error.
+    if conn.raw().set_bondable(mode == Mode::Pairing).is_err() {
+        warn!("ble: set_bondable failed");
+    }
+    if conn.raw().request_security().is_err() {
+        warn!("ble: security request failed");
+    }
 
+    let guard = Cell::new(LinkGuard::new(mode));
+    let paired = Cell::new(false);
+    let sync_started = Cell::new(false);
     let subscribed: Signal<NoopRawMutex, ()> = Signal::new();
     let answer: Signal<NoopRawMutex, Control> = Signal::new();
 
+    // Runs until the phone disconnects or the guard rejects the link; returns why.
     let events = async {
         loop {
-            match conn.next().await {
-                GattConnectionEvent::Disconnected { .. } => return,
+            let link_event = match conn.next().await {
+                GattConnectionEvent::Disconnected { .. } => return "disconnected",
+                GattConnectionEvent::PassKeyDisplay(key) => Some(LinkEvent::PasskeyDisplay(key.value())),
+                GattConnectionEvent::PairingComplete { security_level, bond } => {
+                    let bonded = bond.as_ref().is_some_and(|b| b.is_bonded);
+                    let verdict =
+                        on_link_event(&guard, LinkEvent::PairingComplete { authenticated: security_level.authenticated(), bonded });
+                    match (verdict, bond) {
+                        (Verdict::StoreBond, Some(bond)) => {
+                            info!("ble: paired");
+                            paired.set(true);
+                            pairing(None).await;
+                            EVENTS.send(AppEvent::Bonded(bond_record(&bond))).await;
+                        }
+                        (Verdict::Reject(reason), _) => return reason,
+                        _ => {}
+                    }
+                    None
+                }
+                GattConnectionEvent::PairingFailed(_) => Some(LinkEvent::PairingFailed),
+                GattConnectionEvent::Encrypted { security_level, bond } => {
+                    Some(LinkEvent::Encrypted { authenticated: security_level.authenticated(), with_stored_bond: bond.is_some() })
+                }
+                GattConnectionEvent::BondLost => Some(LinkEvent::BondLost),
                 GattConnectionEvent::Gatt { event } => {
                     let control = match &event {
                         GattEvent::Write(write) if write.handle() == server.syncmark.control.handle => {
@@ -169,9 +347,17 @@ async fn session(
                         }
                         _ => None,
                     };
+                    let authorized = guard.get().authorized();
                     let reply = match control {
+                        // The ATT permission already demands an authenticated link; only the
+                        // bonded phone (or the one just paired) may answer a sync.
+                        Some(_) if !authorized => event.reject(AttErrorCode::INSUFFICIENT_AUTHENTICATION),
                         Some(Ok(control)) => {
-                            answer.signal(control);
+                            // Only an answer to a sync that started counts (the app's pairing step
+                            // writes SyncFailed just to trigger pairing on iOS).
+                            if sync_started.get() {
+                                answer.signal(control);
+                            }
                             event.accept()
                         }
                         Some(Err(_)) => event.reject(AttErrorCode::VALUE_NOT_ALLOWED),
@@ -180,17 +366,30 @@ async fn session(
                     if let Ok(reply) = reply {
                         reply.send().await;
                     }
-                    if server.syncmark.frames.should_notify(conn) {
-                        subscribed.signal(());
-                    }
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some(link_event) = link_event {
+                match on_link_event(&guard, link_event) {
+                    Verdict::Reject(reason) => return reason,
+                    Verdict::ShowPasskey(key) => {
+                        info!("ble: passkey on screen");
+                        pairing(Some(Pairing::Passkey(key))).await;
+                    }
+                    Verdict::Authorized => info!("ble: bonded phone, link encrypted"),
+                    Verdict::StoreBond | Verdict::Wait => {}
+                }
+            }
+            if guard.get().authorized() && server.syncmark.frames.should_notify(conn) {
+                subscribed.signal(());
             }
         }
     };
 
     let flow = async {
-        with_timeout(SUBSCRIBE_TIMEOUT, subscribed.wait()).await.map_err(|_| "not subscribed")?;
+        let wait = if mode == Mode::Pairing { PAIRING_TIMEOUT } else { SUBSCRIBE_TIMEOUT };
+        with_timeout(wait, subscribed.wait()).await.map_err(|_| "not subscribed")?;
         // Phones usually exchange the MTU before subscribing; give a late exchange a moment.
         let deadline = Instant::now() + MTU_GRACE;
         while conn.raw().att_mtu() < WANTED_ATT_MTU && Instant::now() < deadline {
@@ -203,9 +402,13 @@ async fn session(
         SESSION.reset();
         EVENTS.send(AppEvent::StartSync).await;
         let sync = SESSION.wait().await.ok_or("sync refused")?;
+        sync_started.set(true);
         let mut buf = [0u8; MAX_FRAME];
         let frames = sync.frame_count(per_frame);
         for index in 0..frames {
+            if !guard.get().authorized() {
+                return Err("link no longer authorized");
+            }
             let len = {
                 let bm = bookmark.lock().await;
                 match sync.frame(&bm, index, per_frame, &mut buf) {
@@ -219,8 +422,22 @@ async fn session(
         with_timeout(ACK_TIMEOUT, answer.wait()).await.map_err(|_| "no answer")
     };
 
-    match select(events, flow).await {
-        Either::First(()) => Err("disconnected"),
-        Either::Second(result) => result,
+    let (control, error) = match select(events, flow).await {
+        Either::First(reason) => (None, Some(reason)),
+        Either::Second(Ok(control)) => (Some(control), None),
+        Either::Second(Err(reason)) => (None, Some(reason)),
+    };
+    // A phone that pairs and then hangs up (the app's Pair button) is a successful pairing.
+    let error = if mode == Mode::Pairing && paired.get() && !sync_started.get() { None } else { error };
+    Outcome { control, sync_started: sync_started.get(), paired: paired.get(), error }
+}
+
+fn on_link_event(guard: &Cell<LinkGuard>, event: LinkEvent) -> Verdict {
+    let mut g = guard.get();
+    let verdict = g.on(event);
+    guard.set(g);
+    if let Verdict::Reject(reason) = verdict {
+        warn!("ble: link rejected: {}", reason);
     }
+    verdict
 }

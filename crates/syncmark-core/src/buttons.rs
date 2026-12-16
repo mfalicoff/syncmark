@@ -10,6 +10,10 @@
 //!   reader sees the slot change while still holding), and the release does nothing.
 //! - Slot: a dedicated next-slot button (DK button 4 on the prototype), [`Input::NextSlot`] on
 //!   press.
+//! - Up + Down held together for [`PAIR_HOLD_MS`]: [`Input::Pair`] (forget the bonded phone and
+//!   advertise for pairing). While both are held, auto-repeat stops, and it stays off until both
+//!   are released. The two presses that start the chord still turn the page up and back down,
+//!   so the page is unchanged.
 //!
 //! Timed inputs (long press, repeat) come from [`ButtonDecoder::tick`]; the firmware sleeps until
 //! [`ButtonDecoder::deadline`] or the next edge, whichever is first.
@@ -22,6 +26,8 @@ pub const LONG_PRESS_MS: u64 = 1000;
 pub const REPEAT_DELAY_MS: u64 = 600;
 /// Time between repeats while Up or Down stays held.
 pub const REPEAT_INTERVAL_MS: u64 = 200;
+/// Holding Up and Down together this long enters pairing mode.
+pub const PAIR_HOLD_MS: u64 = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -49,11 +55,24 @@ pub struct ButtonDecoder {
     next_repeat: [Option<u64>; 2],
     /// The current Sync hold already produced its long-press input.
     long_press_done: bool,
+    /// Up and Down are both held since this time (the pairing chord).
+    chord_since: Option<u64>,
+    /// A chord started and Up or Down is still held: no repeats, no second [`Input::Pair`].
+    chord_latched: bool,
+    /// The current chord already produced [`Input::Pair`].
+    chord_done: bool,
 }
 
 impl ButtonDecoder {
     pub const fn new() -> Self {
-        Self { pressed_at: [None; 4], next_repeat: [None; 2], long_press_done: false }
+        Self {
+            pressed_at: [None; 4],
+            next_repeat: [None; 2],
+            long_press_done: false,
+            chord_since: None,
+            chord_latched: false,
+            chord_done: false,
+        }
     }
 
     /// A button went down at `now_ms`. A repeated press without a release is ignored.
@@ -65,7 +84,15 @@ impl ButtonDecoder {
         *held = Some(now_ms);
         match button {
             Button::Up | Button::Down => {
-                self.next_repeat[button.index()] = Some(now_ms + REPEAT_DELAY_MS);
+                let other = if button == Button::Up { Button::Down } else { Button::Up };
+                if self.pressed_at[other.index()].is_some() {
+                    // Both held: the pairing chord. No repeats until both are released.
+                    self.chord_since = Some(now_ms);
+                    self.chord_latched = true;
+                    self.next_repeat = [None; 2];
+                } else if !self.chord_latched {
+                    self.next_repeat[button.index()] = Some(now_ms + REPEAT_DELAY_MS);
+                }
                 Some(if button == Button::Up { Input::Up } else { Input::Down })
             }
             Button::Sync => {
@@ -82,6 +109,11 @@ impl ButtonDecoder {
         match button {
             Button::Up | Button::Down => {
                 self.next_repeat[button.index()] = None;
+                self.chord_since = None;
+                if self.pressed_at[Button::Up.index()].is_none() && self.pressed_at[Button::Down.index()].is_none() {
+                    self.chord_latched = false;
+                    self.chord_done = false;
+                }
                 None
             }
             Button::Sync if self.long_press_done => None,
@@ -98,11 +130,22 @@ impl ButtonDecoder {
             Some(at) if !self.long_press_done => Some(at + LONG_PRESS_MS),
             _ => None,
         };
-        [long_press, self.next_repeat[0], self.next_repeat[1]].into_iter().flatten().min()
+        let chord = match self.chord_since {
+            Some(at) if !self.chord_done => Some(at + PAIR_HOLD_MS),
+            _ => None,
+        };
+        [long_press, self.next_repeat[0], self.next_repeat[1], chord].into_iter().flatten().min()
     }
 
     /// Report one timed input due at `now_ms`. Call again until it returns `None`.
     pub fn tick(&mut self, now_ms: u64) -> Option<Input> {
+        if let Some(at) = self.chord_since
+            && !self.chord_done
+            && now_ms >= at + PAIR_HOLD_MS
+        {
+            self.chord_done = true;
+            return Some(Input::Pair);
+        }
         if let Some(at) = self.pressed_at[Button::Sync.index()]
             && !self.long_press_done
             && now_ms >= at + LONG_PRESS_MS
@@ -231,6 +274,48 @@ mod tests {
         assert_eq!(d.release(Button::Up, 30), None);
         assert!(!d.any_held());
         assert_eq!(d.deadline(), None);
+    }
+
+    #[test]
+    fn holding_up_and_down_enters_pairing_once() {
+        use Button::*;
+        // Up, then Down 200 ms later, both held 6 s.
+        let out = run(&[(0, Up, true), (200, Down, true), (6200, Down, false), (6300, Up, false)], 20_000);
+        assert_eq!(out, [(0, Input::Up), (200, Input::Down), (200 + PAIR_HOLD_MS, Input::Pair)], "no repeats, one Pair");
+    }
+
+    #[test]
+    fn releasing_early_cancels_the_chord() {
+        use Button::*;
+        let out = run(&[(0, Up, true), (100, Down, true), (3000, Down, false), (9000, Up, false)], 20_000);
+        assert_eq!(out, [(0, Input::Up), (100, Input::Down)], "no Pair, and Up does not start repeating after the chord");
+    }
+
+    #[test]
+    fn chord_counts_from_the_second_button() {
+        use Button::*;
+        // Up held alone repeats until Down joins at 1000 ms.
+        let out = run(&[(0, Up, true), (1000, Down, true), (8000, Up, false), (8000, Down, false)], 20_000);
+        let pair: Vec<_> = out.iter().filter(|o| o.1 == Input::Pair).collect();
+        assert_eq!(pair, [&(1000 + PAIR_HOLD_MS, Input::Pair)]);
+        assert!(out.iter().all(|o| o.0 <= 1000 || o.1 == Input::Pair), "no repeats once both are held: {out:?}");
+    }
+
+    #[test]
+    fn a_new_chord_after_release_pairs_again() {
+        use Button::*;
+        let mut d = ButtonDecoder::new();
+        d.press(Up, 0);
+        d.press(Down, 0);
+        assert_eq!(d.tick(PAIR_HOLD_MS), Some(Input::Pair));
+        assert_eq!(d.tick(PAIR_HOLD_MS * 2), None);
+        assert_eq!(d.deadline(), None);
+        d.release(Up, 7000);
+        d.release(Down, 7000);
+        assert_eq!(d.press(Up, 8000), Some(Input::Up));
+        assert_eq!(d.deadline(), Some(8000 + REPEAT_DELAY_MS), "repeat works again after the chord");
+        d.press(Down, 8000);
+        assert_eq!(d.deadline(), Some(8000 + PAIR_HOLD_MS));
     }
 
     #[test]

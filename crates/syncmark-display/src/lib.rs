@@ -99,6 +99,20 @@ pub enum Link {
     Connected,
 }
 
+/// The pairing screen, which replaces the page screen while it is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pairing {
+    /// Pairing mode: advertising, waiting for a phone.
+    Waiting,
+    /// Show this 6-digit passkey; the reader types it on the phone.
+    Passkey(u32),
+    /// A phone is bonded.
+    Paired,
+    Failed,
+    /// Sync was pressed but no phone is paired yet.
+    NotPaired,
+}
+
 /// Everything the screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
@@ -106,6 +120,8 @@ pub struct View {
     /// Last battery reading, 0 if unknown.
     pub battery_mv: u16,
     pub link: Link,
+    /// Show the pairing screen instead of the page.
+    pub pairing: Option<Pairing>,
 }
 
 /// Battery level in percent from a single-cell LiPo voltage (rough resting-voltage curve;
@@ -141,11 +157,39 @@ pub mod layout {
     pub const DIGIT_H: u32 = 100;
     pub const DIGIT_GAP: u32 = 8;
     pub const SEGMENT: u32 = 10;
+
+    /// Pairing screen: the 6-digit passkey, smaller digits so all six fit.
+    pub const PASSKEY: Rectangle = Rectangle::new(Point::new(0, 80), Size::new(200, 64));
+    pub const PASSKEY_DIGIT_W: u32 = 26;
+    pub const PASSKEY_DIGIT_H: u32 = 64;
+    pub const PASSKEY_GAP: u32 = 6;
+    pub const PASSKEY_SEGMENT: u32 = 6;
+    /// Pairing screen: instruction lines above the passkey.
+    pub const PAIR_TEXT: Rectangle = Rectangle::new(Point::new(0, 40), Size::new(200, 40));
+}
+
+/// Size of a seven-segment digit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DigitSize {
+    pub width: u32,
+    pub height: u32,
+    pub stroke: u32,
+}
+
+impl DigitSize {
+    /// The page number.
+    pub const PAGE: Self = Self { width: layout::DIGIT_W, height: layout::DIGIT_H, stroke: layout::SEGMENT };
+    /// The pairing passkey.
+    pub const PASSKEY: Self = Self { width: layout::PASSKEY_DIGIT_W, height: layout::PASSKEY_DIGIT_H, stroke: layout::PASSKEY_SEGMENT };
 }
 
 /// Draw `view` on a white `fb`.
 pub fn render(view: &View, fb: &mut Framebuffer) {
     fb.clear_white();
+    if let Some(pairing) = view.pairing {
+        render_pairing(view, pairing, fb);
+        return;
+    }
     let ink = BinaryColor::On;
     let text = MonoTextStyle::new(&FONT_10X20, ink);
     let left = TextStyleBuilder::new().baseline(Baseline::Top).alignment(Alignment::Left).build();
@@ -180,6 +224,58 @@ pub fn render(view: &View, fb: &mut Framebuffer) {
         let marker = if view.screen.dropped > 0 { "!" } else { "" };
         line.push_fmt(format_args!("{}{}", marker, view.screen.pending));
         Text::with_text_style(line.as_str(), Point::new(WIDTH as i32 - 4, 170), text, right).draw(fb).ok();
+    }
+}
+
+/// The pairing screen: title and battery on top, instructions, the passkey, status at the bottom.
+fn render_pairing(view: &View, pairing: Pairing, fb: &mut Framebuffer) {
+    let ink = BinaryColor::On;
+    let text = MonoTextStyle::new(&FONT_10X20, ink);
+    let left = TextStyleBuilder::new().baseline(Baseline::Top).alignment(Alignment::Left).build();
+    let center = TextStyleBuilder::new().baseline(Baseline::Top).alignment(Alignment::Center).build();
+    let fill = PrimitiveStyle::with_fill(ink);
+    let mid = WIDTH as i32 / 2;
+
+    Text::with_text_style("PAIR PHONE", Point::new(4, 5), text, left).draw(fb).ok();
+    draw_battery(fb, view.battery_mv);
+    Rectangle::new(Point::new(0, 34), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
+
+    let (line1, line2, status) = match pairing {
+        Pairing::Waiting => ("Open the app,", "tap Pair", "PAIRING"),
+        Pairing::Passkey(_) => ("Type this code", "on the phone", "PAIRING"),
+        Pairing::Paired => ("Phone paired", "", "PAIRED"),
+        Pairing::Failed => ("Pairing failed", "", "TRY AGAIN"),
+        Pairing::NotPaired => ("No phone paired", "Hold + and -", "NOT PAIRED"),
+    };
+    let top = layout::PAIR_TEXT.top_left.y;
+    Text::with_text_style(line1, Point::new(mid, top), text, center).draw(fb).ok();
+    Text::with_text_style(line2, Point::new(mid, top + 20), text, center).draw(fb).ok();
+    match pairing {
+        Pairing::Passkey(key) => draw_passkey(fb, key),
+        Pairing::NotPaired => {
+            Text::with_text_style("for 5 s to pair", Point::new(mid, top + 40), text, center).draw(fb).ok();
+        }
+        _ => {}
+    }
+
+    Rectangle::new(Point::new(0, 156), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
+    Text::with_text_style(status, Point::new(4, 170), text, left).draw(fb).ok();
+}
+
+/// The six digits of a passkey (leading zeros kept), centred in [`layout::PASSKEY`].
+fn draw_passkey(fb: &mut Framebuffer, key: u32) {
+    use layout::*;
+    let size = DigitSize::PASSKEY;
+    let total = 6 * PASSKEY_DIGIT_W + 5 * PASSKEY_GAP;
+    let mut x = (WIDTH.saturating_sub(total) / 2) as i32;
+    let mut divisor = 100_000;
+    for _ in 0..6 {
+        let digit = ((key / divisor) % 10) as u8;
+        for r in digit_rects(Point::new(x, PASSKEY.top_left.y), digit, size) {
+            r.into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(fb).ok();
+        }
+        x += (PASSKEY_DIGIT_W + PASSKEY_GAP) as i32;
+        divisor /= 10;
     }
 }
 
@@ -227,9 +323,15 @@ fn draw_number(fb: &mut Framebuffer, n: u16) {
     }
 }
 
-/// A seven-segment digit with its top-left corner at `at`.
+/// A page-number seven-segment digit with its top-left corner at `at`.
 pub fn segment_rects(at: Point, digit: u8) -> impl Iterator<Item = Rectangle> {
-    use layout::{DIGIT_H as H, DIGIT_W as W, SEGMENT as T};
+    digit_rects(at, digit, DigitSize::PAGE)
+}
+
+/// A seven-segment digit of `size` with its top-left corner at `at`.
+pub fn digit_rects(at: Point, digit: u8, size: DigitSize) -> impl Iterator<Item = Rectangle> {
+    #[allow(non_snake_case, reason = "W, H, T read like the drawing")]
+    let DigitSize { width: W, height: H, stroke: T } = size;
     let half = H / 2;
     let rects = [
         Rectangle::new(at, Size::new(W, T)),                                                  // a
@@ -300,7 +402,12 @@ mod tests {
     use super::*;
 
     fn view(page: u16) -> View {
-        View { screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 }, battery_mv: 0, link: Link::Off }
+        View {
+            screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 },
+            battery_mv: 0,
+            link: Link::Off,
+            pairing: None,
+        }
     }
 
     fn rendered(v: &View) -> Framebuffer {
@@ -430,6 +537,61 @@ mod tests {
         v.battery_mv = 3400;
         assert!(battery_percent(3400) < LOW_BATTERY_PERCENT);
         assert!(rendered(&v).black_in(layout::BOTTOM_BAR) > 0);
+    }
+
+    fn pairing(p: Pairing) -> Framebuffer {
+        let mut v = view(123);
+        v.pairing = Some(p);
+        rendered(&v)
+    }
+
+    /// Which of the six passkey digit cells show `digit` (by checking its lit / unlit segments).
+    fn passkey_digit_at(fb: &Framebuffer, index: u32) -> Option<u8> {
+        use layout::*;
+        let total = 6 * PASSKEY_DIGIT_W + 5 * PASSKEY_GAP;
+        let x = ((WIDTH - total) / 2 + index * (PASSKEY_DIGIT_W + PASSKEY_GAP)) as i32;
+        let at = Point::new(x, PASSKEY.top_left.y);
+        let all: std::vec::Vec<Rectangle> = digit_rects(at, 8, DigitSize::PASSKEY).collect();
+        (0..10u8).find(|&d| {
+            let lit: std::vec::Vec<Rectangle> = digit_rects(at, d, DigitSize::PASSKEY).collect();
+            all.iter().all(|seg| {
+                let (cx, cy) = center(*seg);
+                fb.is_black(cx, cy) == lit.contains(seg)
+            })
+        })
+    }
+
+    #[test]
+    fn passkey_shows_all_six_digits_with_leading_zeros() {
+        let fb = pairing(Pairing::Passkey(42_917));
+        let digits: std::vec::Vec<Option<u8>> = (0..6).map(|i| passkey_digit_at(&fb, i)).collect();
+        assert_eq!(digits, [Some(0), Some(4), Some(2), Some(9), Some(1), Some(7)], "{}", ascii(&fb));
+        assert!(!fb.is_black(1, 110) && !fb.is_black(198, 110), "margins stay white\n{}", ascii(&fb));
+    }
+
+    #[test]
+    fn pairing_screen_replaces_the_page() {
+        let page = rendered(&view(123));
+        let waiting = pairing(Pairing::Waiting);
+        assert!(waiting != page);
+        assert_eq!(waiting.black_in(layout::PASSKEY), 0, "no digits until there is a passkey\n{}", ascii(&waiting));
+        assert!(waiting.black_in(layout::PAIR_TEXT) > 0);
+        assert!(waiting.black_in(layout::BOTTOM_BAR) > 0, "status line");
+        assert!(pairing(Pairing::Passkey(999_999)).black_in(layout::PASSKEY) > 0);
+
+        let states = [Pairing::Waiting, Pairing::Passkey(1), Pairing::Paired, Pairing::Failed, Pairing::NotPaired];
+        for (i, a) in states.iter().enumerate() {
+            for b in &states[i + 1..] {
+                assert!(pairing(*a) != pairing(*b), "{a:?} and {b:?} render the same");
+            }
+        }
+    }
+
+    #[test]
+    fn passkey_digits_fit_the_panel() {
+        use layout::*;
+        const { assert!(6 * PASSKEY_DIGIT_W + 5 * PASSKEY_GAP <= WIDTH - 8) };
+        const { assert!(PASSKEY.top_left.y as u32 + PASSKEY_DIGIT_H < 156, "above the bottom bar") };
     }
 
     #[test]

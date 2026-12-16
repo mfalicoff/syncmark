@@ -21,7 +21,7 @@ Both run the same state machine, so they produce identical page events.
 | `firmware` | Embassy firmware for the nRF52840 DK prototype (BLE, e-paper, flash); its own workspace, see [firmware/README.md](firmware/README.md). |
 | `crates/syncmark-companion` | Book/slot mapping, reading-time rules, offline outbox, BookOrbit client, virtual bookmark. |
 | `app/rust` (`syncmark_ffi`) | The flutter_rust_bridge API the app calls; saves state to one JSON file. |
-| `app` | Flutter UI: login, virtual bookmark, book picker. |
+| `app` | Flutter UI: login, virtual bookmark, book picker, SyncMark pairing and BLE sync. |
 
 ## Develop
 

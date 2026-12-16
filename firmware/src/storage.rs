@@ -5,7 +5,8 @@
 //! - a [`QueueStorage`] of page events (11 bytes each): a page turn appends one, an Ack pops
 //!   the acknowledged ones (or erases the queue when all were acknowledged);
 //! - a [`MapStorage`] holding one header record (pages, slot, `page_since_s`, resets, dropped),
-//!   rewritten when it changes.
+//!   rewritten when it changes, and at most one bond record (the paired phone's keys,
+//!   `persist::encode_bond`) under a second key. The header layout is unchanged by pairing.
 //!
 //! Both rotate through their pages, so every page is erased about equally often. On the DK the
 //! flash goes through `nrf-mpsl`'s `Flash`, which schedules each write and erase between radio
@@ -21,7 +22,7 @@ use sequential_storage::cache::page_pointers::ArrayPagePointers;
 use sequential_storage::cache::page_states::ArrayPageStates;
 use sequential_storage::map::{MapConfig, MapStorage};
 use sequential_storage::queue::{QueueConfig, QueueStorage};
-use syncmark_core::persist::{self, HEADER_LEN, LogDiff, StoredLog};
+use syncmark_core::persist::{self, BondRecord, HEADER_LEN, LogDiff, StoredLog};
 use syncmark_core::{Bookmark, PageEvent, Saved};
 
 /// Must match `memory.x`.
@@ -32,6 +33,7 @@ pub const MAP_SIZE: u32 = 16 * 1024;
 const PAGE_SIZE: u32 = 4096;
 const QUEUE_PAGES: usize = (QUEUE_SIZE / PAGE_SIZE) as usize;
 const HEADER_KEY: u8 = 1;
+const BOND_KEY: u8 = 2;
 
 pub type FlashMutex<F> = Mutex<CriticalSectionRawMutex, F>;
 type Part<F> = Partition<'static, CriticalSectionRawMutex, F>;
@@ -44,7 +46,8 @@ pub struct Storage<F: MultiwriteNorFlash + 'static> {
     map: MapStorage<u8, Part<F>, MapCache>,
     stored: StoredLog,
     header: Option<[u8; HEADER_LEN]>,
-    buf: [u8; 32],
+    /// Big enough for the largest map item (the bond) plus sequential-storage's overhead.
+    buf: [u8; 64],
 }
 
 /// Short error names for logs.
@@ -73,7 +76,7 @@ impl<F: MultiwriteNorFlash + 'static> Storage<F> {
             map: MapStorage::new(map_part, MapConfig::new(0..MAP_SIZE), Cache::new_uncached()),
             stored: StoredLog::default(),
             header: None,
-            buf: [0; 32],
+            buf: [0; 64],
         }
     }
 
@@ -92,6 +95,33 @@ impl<F: MultiwriteNorFlash + 'static> Storage<F> {
                 warn!("storage: header unreadable ({})", err(&e));
                 None
             }
+        }
+    }
+
+    /// The paired phone, if any.
+    pub async fn load_bond(&mut self) -> Option<BondRecord> {
+        match self.map.fetch_item::<&[u8]>(&mut self.buf, &BOND_KEY).await {
+            Ok(Some(bytes)) => persist::decode_bond(bytes),
+            Ok(None) => None,
+            Err(e) => {
+                warn!("storage: bond unreadable ({})", err(&e));
+                None
+            }
+        }
+    }
+
+    /// Remember the paired phone (replacing any other).
+    pub async fn save_bond(&mut self, bond: &BondRecord) {
+        let bytes = persist::encode_bond(bond);
+        if let Err(e) = self.map.store_item(&mut self.buf, &BOND_KEY, &&bytes[..]).await {
+            warn!("storage: bond write failed ({})", err(&e));
+        }
+    }
+
+    /// Forget the paired phone.
+    pub async fn clear_bond(&mut self) {
+        if let Err(e) = self.map.remove_item(&mut self.buf, &BOND_KEY).await {
+            warn!("storage: bond erase failed ({})", err(&e));
         }
     }
 

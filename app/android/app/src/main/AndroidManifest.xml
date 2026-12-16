@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Release builds need this to reach BookOrbit. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- BLE to the SyncMark bookmark (universal_ble). Android 12+: scan (not used for
+         location) and connect. Android 11 and older need location to scan. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <application
         android:label="SyncMark"
         android:usesCleartextTraffic="true"

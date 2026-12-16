@@ -3,7 +3,9 @@
 /result
 .direnv/
 .claude/
-firmware/log.html
-firmware/report.html
-firmware/robot_output.xml
-e2e/.state/
+# renode-test output
+/firmware/log.html
+/firmware/report.html
+/firmware/robot_output.xml
+# e2e BookOrbit state
+/e2e/.state/

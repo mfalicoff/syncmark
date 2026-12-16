@@ -2,16 +2,27 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../account.dart';
+import '../ble/bookmark_link.dart';
+import '../ble/hardware_sync.dart';
 import '../src/rust/api/syncmark.dart';
 import 'book_picker_screen.dart';
+import 'device_screen.dart';
 
-/// The virtual bookmark: the same Up / Down / slot controls as the hardware.
+/// The bookmark: the paired SyncMark's pages, or the on-screen bookmark with the same
+/// Up / Down / slot controls as the hardware.
 class BookmarkScreen extends StatefulWidget {
-  const BookmarkScreen({super.key, required this.app, required this.account, required this.onSignOut});
+  const BookmarkScreen({
+    super.key,
+    required this.app,
+    required this.account,
+    required this.onSignOut,
+    this.link = const NoBookmarkLink(),
+  });
 
   final SyncMarkApp app;
   final Account account;
   final VoidCallback onSignOut;
+  final BookmarkLink link;
 
   @override
   State<BookmarkScreen> createState() => _BookmarkScreenState();
@@ -20,17 +31,55 @@ class BookmarkScreen extends StatefulWidget {
 class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObserver {
   late BookmarkView _view = widget.app.view();
   bool _syncing = false;
+  late final HardwareSyncController _hardware = HardwareSyncController(
+    app: widget.app,
+    link: widget.link,
+    onSynced: _hardwareSynced,
+  );
+  String? _shownHardwareError;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _hardware.addListener(_hardwareChanged);
+    // While the app is open, keep a connection pending to the paired bookmark.
+    _hardware.start();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _hardware.removeListener(_hardwareChanged);
+    _hardware.dispose();
     super.dispose();
+  }
+
+  void _hardwareChanged() {
+    if (!mounted) return;
+    final error = _hardware.lastError;
+    setState(() => _view = widget.app.view());
+    if (error != null && error != _shownHardwareError) _message('Bookmark sync failed: $error');
+    _shownHardwareError = error;
+  }
+
+  void _hardwareSynced(HardwareSyncSummary summary) {
+    if (!mounted) return;
+    setState(() => _view = widget.app.view());
+    _message('Synced ${summary.events} page turns from the bookmark');
+    // Then on to BookOrbit with the existing upload.
+    _sync(quiet: true);
+  }
+
+  Future<void> _openDevice() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DeviceScreen(app: widget.app, link: widget.link, hardware: _hardware),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _view = widget.app.view());
+    _hardware.start();
   }
 
   @override
@@ -130,6 +179,28 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Widget _hardwareCard() {
+    final device = _view.device!;
+    final lastSync = device.lastSync;
+    final syncing = _hardware.phase == HardwarePhase.syncing;
+    final title = syncing
+        ? 'Syncing with the bookmark…'
+        : lastSync == null
+        ? 'Press Sync on the bookmark to get its pages'
+        : 'Pages from ${device.name} · synced ${ago(lastSync)}';
+    return Card(
+      child: ListTile(
+        key: const Key('hardware-source'),
+        leading: syncing
+            ? const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 3))
+            : const Icon(Icons.bookmark),
+        title: Text(title),
+        subtitle: Text('Battery ${batteryText(device.status?.batteryMv)} · tap to use the phone as bookmark'),
+        onTap: _openDevice,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -139,6 +210,12 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       appBar: AppBar(
         title: const Text('SyncMark'),
         actions: [
+          IconButton(
+            key: const Key('device'),
+            tooltip: 'Bookmark device',
+            onPressed: _openDevice,
+            icon: Icon(_view.device == null ? Icons.bluetooth : Icons.bluetooth_connected),
+          ),
           PopupMenuButton<String>(
             onSelected: (v) => switch (v) {
               'ebook' => _whereIsEbook(),
@@ -181,7 +258,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
               Expanded(
                 child: Center(
                   child: GestureDetector(
-                    onTap: _editPage,
+                    onTap: _view.hardwareSource ? null : _editPage,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -192,30 +269,33 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
                   ),
                 ),
               ),
-              SizedBox(
-                height: 120,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: FilledButton.tonal(
-                        key: const Key('down'),
-                        onPressed: () => _press(Button.down),
-                        child: const Icon(Icons.remove, size: 48),
+              if (_view.hardwareSource)
+                _hardwareCard()
+              else
+                SizedBox(
+                  height: 120,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonal(
+                          key: const Key('down'),
+                          onPressed: () => _press(Button.down),
+                          child: const Icon(Icons.remove, size: 48),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton(
-                        key: const Key('up'),
-                        onPressed: () => _press(Button.up),
-                        child: const Icon(Icons.add, size: 48),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton(
+                          key: const Key('up'),
+                          onPressed: () => _press(Button.up),
+                          child: const Icon(Icons.add, size: 48),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               const SizedBox(height: 8),
               Row(
                 children: [

@@ -88,3 +88,20 @@ State Survives A Reset
     # Reloads the ELF and restarts the CPU; the storage pages are outside the ELF and stay.
     Execute Command                 machine Reset
     Wait For Line On Uart           restored: saved state (page 4 slot 1, 3 events    timeout=5
+
+Holding Up And Down Enters Pairing Mode
+    Turn Up    2
+    Execute Command                 emulation RunFor "${BETWEEN}"
+    Execute Command                 gpio0.button_up Press
+    Execute Command                 emulation RunFor "0.2"
+    Execute Command                 gpio0.button_down Press
+    Execute Command                 emulation RunFor "5.5"
+    Execute Command                 gpio0.button_down Release
+    Execute Command                 gpio0.button_up Release
+    # The chord's own presses turn the page up and back down (page 2 again), with no repeats.
+    Wait For Line On Uart           down: page 2 slot 1    timeout=5
+    Wait For Line On Uart           pair: bond cleared, pairing mode    timeout=5
+    Wait For Line On Uart           sim link: pairing passkey 123456    timeout=5
+    Wait For Line On Uart           display: partial refresh    timeout=5
+    Wait For Line On Uart           sim link: no radio, pairing failed    timeout=5
+    Should Not Be On Uart           up: page 4    timeout=0

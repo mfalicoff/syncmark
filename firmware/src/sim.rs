@@ -7,15 +7,16 @@
 use core::cell::RefCell;
 use core::fmt::Write;
 
+use embassy_futures::select::{Either, select};
 use embassy_nrf::uarte::UarteTx;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Instant, Timer};
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use syncmark_core::protocol::{self, Control, MAX_FRAME};
-use syncmark_display::Link;
+use syncmark_display::{Link, Pairing};
 
-use crate::app::{AppEvent, EVENTS, SESSION, SYNC_REQUEST, SharedBookmark};
+use crate::app::{AppEvent, EVENTS, PAIR_REQUEST, SESSION, SYNC_REQUEST, SharedBookmark};
 use crate::storage::{MAP_SIZE, MAP_START, QUEUE_START};
 
 /// Flash for Renode, which models the nRF52840's flash as plain writable memory without the NVMC.
@@ -205,12 +206,31 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     }
 }
 
+/// Fake passkey shown by the simulated pairing.
+pub const SIM_PASSKEY: u32 = 123_456;
+
 /// Stands in for the BLE link: on a Sync request it "connects", logs every frame as hex and
 /// acknowledges all events, as the companion app would.
+///
+/// The pairing gesture has no radio to pair over: the link shows the pairing screen with a fixed
+/// fake passkey ([`SIM_PASSKEY`]) so the screen path runs, then reports a failed pairing.
 #[embassy_executor::task]
 pub async fn link_task(bookmark: &'static SharedBookmark) {
     loop {
-        SYNC_REQUEST.wait().await;
+        if let Either::Second(()) = select(SYNC_REQUEST.wait(), PAIR_REQUEST.wait()).await {
+            EVENTS.send(AppEvent::Pairing(Some(Pairing::Waiting))).await;
+            EVENTS.send(AppEvent::Link(Link::Searching)).await;
+            Timer::after_millis(500).await;
+            info!("sim link: pairing passkey {}", SIM_PASSKEY);
+            EVENTS.send(AppEvent::Pairing(Some(Pairing::Passkey(SIM_PASSKEY)))).await;
+            Timer::after_millis(1000).await;
+            info!("sim link: no radio, pairing failed");
+            EVENTS.send(AppEvent::Link(Link::Off)).await;
+            EVENTS.send(AppEvent::Pairing(Some(Pairing::Failed))).await;
+            Timer::after_millis(1000).await;
+            EVENTS.send(AppEvent::Pairing(None)).await;
+            continue;
+        }
         EVENTS.send(AppEvent::Link(Link::Searching)).await;
         Timer::after_millis(500).await;
         EVENTS.send(AppEvent::Link(Link::Connected)).await;

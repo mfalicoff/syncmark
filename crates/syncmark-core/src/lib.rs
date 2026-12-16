@@ -5,7 +5,8 @@
 //!   control messages back.
 //! - [`buttons`]: debounced button edges to inputs (short / long press, auto-repeat).
 //! - [`refresh`]: when the e-paper panel needs a full refresh.
-//! - [`persist`]: the flash layout of the saved state, and the minimal writes to keep it.
+//! - [`persist`]: the flash layout of the saved state (and the bond), and the minimal writes to keep it.
+//! - [`pairing`]: which BLE connections may sync (bonded phone only; pairing mode).
 //!
 //! The companion's software-only "virtual bookmark" runs this same state machine, so both
 //! products produce identical page events.
@@ -13,6 +14,7 @@
 
 pub mod bookmark;
 pub mod buttons;
+pub mod pairing;
 pub mod persist;
 pub mod protocol;
 pub mod refresh;
