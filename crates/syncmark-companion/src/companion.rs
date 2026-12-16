@@ -1,0 +1,262 @@
+//! Receiving a sync from a bookmark and turning it into queued BookOrbit updates.
+
+use serde::{Deserialize, Serialize};
+use syncmark_core::protocol::{self, DecodeError, Frame, Status};
+use syncmark_core::{PageEvent, SLOTS};
+
+use crate::book::Book;
+use crate::bookorbit::{ProgressSync, ProgressUpdate, SyncError};
+use crate::outbox::Outbox;
+use crate::reading::ReadingPolicy;
+
+/// A whole sync: the status frame and every pending event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletedSync {
+    pub status: Status,
+    pub events: Vec<PageEvent>,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReceiveError {
+    #[error("bad frame: {0:?}")]
+    Decode(DecodeError),
+    #[error("events arrived before the status frame")]
+    EventsBeforeStatus,
+    #[error("more events than the status frame announced")]
+    TooManyEvents,
+}
+
+/// Collects frames (e.g. BLE notifications) until a sync is complete.
+#[derive(Default)]
+pub struct SyncReceiver {
+    status: Option<Status>,
+    events: Vec<PageEvent>,
+}
+
+impl SyncReceiver {
+    /// Feed one frame. Returns the sync once all announced events have arrived. A new status
+    /// frame starts over, discarding a sync that was cut off.
+    pub fn receive(&mut self, frame: &[u8]) -> Result<Option<CompletedSync>, ReceiveError> {
+        match protocol::decode(frame).map_err(ReceiveError::Decode)? {
+            Frame::Status(status) => {
+                self.status = Some(status);
+                self.events.clear();
+            }
+            Frame::Events(events) => {
+                let status = self.status.ok_or(ReceiveError::EventsBeforeStatus)?;
+                if self.events.len() + events.len() > usize::from(status.pending) {
+                    *self = Self::default();
+                    return Err(ReceiveError::TooManyEvents);
+                }
+                self.events.extend(events.iter());
+            }
+        }
+        match self.status {
+            Some(status) if self.events.len() == usize::from(status.pending) => {
+                self.status = None;
+                Ok(Some(CompletedSync { status, events: std::mem::take(&mut self.events) }))
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
+/// Reading time from a slot with no book assigned yet, kept until one is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct HeldEvent {
+    slot: u8,
+    page: u16,
+    start_time: i64,
+    duration_seconds: u32,
+}
+
+/// The companion's saved state. Persist it (it is `Serialize`) before acknowledging a sync.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Companion {
+    books: [Option<Book>; SLOTS],
+    pub policy: ReadingPolicy,
+    pub outbox: Outbox,
+    /// The page last queued as progress, per slot.
+    last_pages: [Option<u16>; SLOTS],
+    held: Vec<HeldEvent>,
+}
+
+/// What a sync produced.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accepted {
+    /// Send this back to the bookmark as `Input::Acked` once the companion state is saved.
+    pub ack: u16,
+    pub stats_queued: usize,
+    /// Events from slots with no book; they are queued when a book is assigned.
+    pub held: usize,
+    pub progress_queued: Vec<u8>,
+    /// Events the bookmark lost because its log was full.
+    pub dropped_on_device: u16,
+}
+
+impl Companion {
+    pub fn book(&self, slot: u8) -> Option<&Book> {
+        self.books.get(usize::from(slot))?.as_ref()
+    }
+
+    /// Assign (or clear) the book in `slot`. Reading time held for the slot is queued against
+    /// the new book.
+    pub fn assign(&mut self, slot: u8, book: Option<Book>) {
+        let slot_i = usize::from(slot);
+        assert!(slot_i < SLOTS, "slot out of range");
+        self.last_pages[slot_i] = None;
+        self.books[slot_i] = book;
+        let Some(book) = &self.books[slot_i] else { return };
+        let (mine, rest) = self.held.drain(..).partition(|h| h.slot == slot);
+        self.held = rest;
+        for h in mine {
+            let stat = crate::reading::PageStat {
+                page: h.page,
+                start_time: h.start_time,
+                duration_seconds: h.duration_seconds,
+                total_pages: book.total_pages.max(h.page),
+            };
+            self.outbox.queue_stat(&book.document, stat);
+        }
+    }
+
+    /// Queue a completed sync. `now_unix` is the phone's clock when the status frame arrived.
+    ///
+    /// Progress is queued only for slots that were read during this sync and whose page moved,
+    /// so an idle slot never overwrites progress made in the ebook or audiobook.
+    pub fn accept(&mut self, sync: &CompletedSync, now_unix: i64) -> Accepted {
+        let boot_unix = now_unix - i64::from(sync.status.now_s);
+        let mut accepted = Accepted { ack: sync.events.len() as u16, dropped_on_device: sync.status.dropped, ..Default::default() };
+        let mut read = [false; SLOTS];
+
+        for event in &sync.events {
+            let slot = usize::from(event.slot);
+            if slot >= SLOTS {
+                continue;
+            }
+            read[slot] = true;
+            let total_pages = self.books[slot].as_ref().map_or(event.page, |b| b.total_pages);
+            let Some(stat) = self.policy.stat(event, boot_unix, total_pages) else { continue };
+            match &self.books[slot] {
+                Some(book) => {
+                    self.outbox.queue_stat(&book.document, stat);
+                    accepted.stats_queued += 1;
+                }
+                None => {
+                    self.held.push(HeldEvent {
+                        slot: event.slot,
+                        page: stat.page,
+                        start_time: stat.start_time,
+                        duration_seconds: stat.duration_seconds,
+                    });
+                    accepted.held += 1;
+                }
+            }
+        }
+
+        #[allow(clippy::needless_range_loop, reason = "indexes three per-slot arrays while mutating self")]
+        for slot in 0..SLOTS {
+            let page = sync.status.pages[slot];
+            let Some(book) = &self.books[slot] else { continue };
+            if !read[slot] || self.last_pages[slot] == Some(page) {
+                continue;
+            }
+            self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+            self.last_pages[slot] = Some(page);
+            accepted.progress_queued.push(slot as u8);
+        }
+        accepted
+    }
+
+    /// Where BookOrbit says the slot's book is, as an approximate print page.
+    pub fn remote_page<B: ProgressSync>(&self, slot: u8, backend: &mut B) -> Result<Option<u16>, SyncError> {
+        let Some(book) = self.book(slot) else { return Ok(None) };
+        Ok(backend.pull_progress(&book.document)?.map(|p| book.page_at(p.percentage)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syncmark_core::protocol::{FrameWriter, MAX_FRAME};
+
+    use super::*;
+    use crate::bookorbit::MemoryBackend;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn book(n: u8) -> Book {
+        Book::new(&format!("{n:032x}"), "Test", 200).unwrap()
+    }
+
+    fn ev(slot: u8, page: u16, start_s: u32, duration_s: u32) -> PageEvent {
+        PageEvent { slot, page, start_s, duration_s }
+    }
+
+    fn sync(pages: [u16; SLOTS], now_s: u32, events: Vec<PageEvent>) -> CompletedSync {
+        CompletedSync { status: Status { slot: 0, pages, now_s, pending: events.len() as u16, dropped: 0 }, events }
+    }
+
+    #[test]
+    fn receiver_reassembles_frames() {
+        let events: Vec<PageEvent> = (0..30).map(|n| ev(0, n + 1, u32::from(n) * 60, 60)).collect();
+        let status = Status { slot: 0, pages: [31, 1, 1, 1], now_s: 1800, pending: 30, dropped: 0 };
+        let mut buf = [0u8; MAX_FRAME];
+        let mut rx = SyncReceiver::default();
+        assert_eq!(rx.receive(status.encode(&mut buf)), Ok(None));
+        let mut done = None;
+        for chunk in events.chunks(protocol::EVENTS_PER_FRAME) {
+            let mut w = FrameWriter::events(&mut buf);
+            chunk.iter().for_each(|e| w.push(e));
+            done = rx.receive(w.finish()).unwrap();
+        }
+        assert_eq!(done, Some(CompletedSync { status, events }));
+    }
+
+    #[test]
+    fn receiver_rejects_events_without_status() {
+        let mut buf = [0u8; MAX_FRAME];
+        let mut w = FrameWriter::events(&mut buf);
+        w.push(&ev(0, 1, 0, 10));
+        assert_eq!(SyncReceiver::default().receive(w.finish()), Err(ReceiveError::EventsBeforeStatus));
+    }
+
+    #[test]
+    fn accept_queues_stats_in_wall_time_and_progress_for_read_slots() {
+        let mut c = Companion::default();
+        c.assign(0, Some(book(1)));
+        c.assign(1, Some(book(2)));
+        let s = sync([51, 80, 1, 1], 1000, vec![ev(0, 50, 900, 100)]);
+        let a = c.accept(&s, NOW);
+        assert_eq!((a.ack, a.stats_queued, a.progress_queued.clone()), (1, 1, vec![0]));
+
+        let mut backend = MemoryBackend::default();
+        c.outbox.flush(&mut backend);
+        let stat = backend.uploads[0][0].events[0];
+        assert_eq!((stat.page, stat.start_time, stat.total_pages), (50, NOW - 100, 200));
+        assert_eq!(backend.pushes.len(), 1, "slot 1 was not read, so its progress is left alone");
+        assert_eq!(backend.pushes[0].percentage, 51.0 / 200.0);
+
+        // Reading again but ending on the same page queues no new progress.
+        let a = c.accept(&sync([51, 80, 1, 1], 2000, vec![ev(0, 51, 1900, 30)]), NOW + 1000);
+        assert!(a.progress_queued.is_empty());
+    }
+
+    #[test]
+    fn unassigned_slot_time_is_held_until_a_book_is_assigned() {
+        let mut c = Companion::default();
+        let a = c.accept(&sync([5, 1, 1, 1], 100, vec![ev(0, 4, 0, 60)]), NOW);
+        assert_eq!((a.ack, a.held, c.outbox.pending_stats()), (1, 1, 0));
+        c.assign(0, Some(book(1)));
+        assert_eq!(c.outbox.pending_stats(), 1);
+    }
+
+    #[test]
+    fn remote_page_maps_percentage_back_to_print_page() {
+        let mut c = Companion::default();
+        c.assign(0, Some(book(1)));
+        let mut backend = MemoryBackend::default();
+        backend.push_progress(&ProgressUpdate { document: format!("{:032x}", 1), percentage: 0.5, page: 0 }).unwrap();
+        assert_eq!(c.remote_page(0, &mut backend).unwrap(), Some(100));
+        assert_eq!(c.remote_page(1, &mut backend).unwrap(), None);
+    }
+}

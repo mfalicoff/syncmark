@@ -1,0 +1,8 @@
+[package]
+name = "syncmark-core"
+description = "Hardware-independent bookmark state machine and BLE payload (no_std)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]

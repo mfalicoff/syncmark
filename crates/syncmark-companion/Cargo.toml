@@ -1,0 +1,17 @@
+[package]
+name = "syncmark-companion"
+description = "Phone companion core: books, reading-time stats, offline outbox and the BookOrbit client"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+syncmark-core = { path = "../syncmark-core" }
+md5 = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+mockito = "1"

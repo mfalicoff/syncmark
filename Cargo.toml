@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/syncmark-core", "crates/syncmark-companion", "app/rust"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"

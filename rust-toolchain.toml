@@ -1,0 +1,20 @@
+[toolchain]
+# Exact version: native_toolchain_rust (the Flutter build hook) rejects floating channels.
+channel = "1.99.1"
+components = ["clippy", "rustfmt", "rust-analyzer", "rust-src"]
+targets = [
+  # Android (Flutter app)
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "x86_64-linux-android",
+  # iOS device + simulators (built on the Mac)
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  # Host, for `flutter test` (native assets build for the host)
+  "x86_64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+  # Bookmark MCU candidates: nRF52840, ESP32-C3
+  "thumbv7em-none-eabihf",
+  "riscv32imc-unknown-none-elf",
+]

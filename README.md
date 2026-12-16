@@ -1,0 +1,45 @@
+# SyncMark
+
+A smart paper bookmark that syncs your reading position and paper reading time to a self-hosted
+[BookOrbit](https://github.com/bookorbit/bookorbit), so the ebook or audiobook picks up where the
+paper book left off.
+
+Two products share one Rust core:
+
+- **Virtual bookmark** (software only): on-screen page buttons in the phone app.
+- **SyncMark hardware**: an e-ink bookmark with Up / Down / Sync buttons that sends page events to
+  the same phone app over BLE.
+
+Both run the same state machine, so they produce identical page events.
+
+## Layout
+
+| Crate | What it holds |
+|---|---|
+| `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format. Runs on the MCU and inside the app. |
+| `crates/syncmark-companion` | Book/slot mapping, reading-time rules, offline outbox, BookOrbit client, virtual bookmark. |
+
+## Develop
+
+```sh
+nix develop        # or: direnv allow
+cargo test
+```
+
+On a podman host the dev shell points `DOCKER_HOST` at the podman socket for testcontainers.
+
+## BookOrbit integration
+
+All calls use the KOReader sync login from BookOrbit (Settings > KOReader), under
+`<server>/api/v1/koreader`:
+
+- `PUT syncs/progress`: position as a percentage of the print edition (`progress` is omitted).
+- `GET syncs/progress/:document`: pull the ebook/audiobook position back as an approximate page.
+- `POST plugin/page-stats`: per-page reading time. This is BookOrbit's private interface for its
+  own KOReader plugin, so pin the BookOrbit version.
+
+Books are identified by the kosync document hash (KOReader's partial MD5 of the file).
+
+Reading time counts paper reading only: the gap between page turns, dropping gaps under 3 s
+(flicking) and capping gaps at 10 min (bookmark left open). Progress is pushed only for slots read
+during a sync, so an idle slot never overwrites progress made in the ebook.
