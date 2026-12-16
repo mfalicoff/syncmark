@@ -11,7 +11,7 @@ ordering.
 ## Block diagram
 
 ```
- USB-C or pogo pads ──ESD── BQ25101 charger ──┬── S-82M1A protector + FETs ── LiPo pouch
+ USB-C (recessed) ──ESD── BQ25101 charger ──┬── S-82M1A protector + FETs ── LiPo pouch
                                               │
                                               └── VBAT ── nRF52840 module VDDH (high-voltage mode)
                                                           │  REG0 → VDD 3.0 V ──┬── e-paper VCI + booster
@@ -76,6 +76,12 @@ Design notes:
 | Sleep | deep sleep 1 uA typ / 5 uA max; **"sleep" with RAM kept is 20 uA, never use it** | **unverified** | **unverified** |
 | Notes | Datasheet asks for a full refresh after 5 partials to limit ghosting | Wider: fits a 2-line layout, but 59 mm long | Survives bending; the only option that tolerates book pressure without a stiff back |
 | Links | [spec v1.2](https://evelta.com/content/datasheets/496-GDEY0154D67.pdf), [shop](https://buyepaper.com/products/154-inch-electronic-paper-display-200x200-partial-refresh-digital-price-tags-sreen-gdey0154d67) | [shop](https://eckstein-shop.de/GooDisplay-Marken-EN__213_1), [Adafruit notes](https://learn.adafruit.com/bare-e-ink-displays-crash-course/2-13-250x122-monochrome-or-gray-eink-ssd1680z) | [shop](https://www.buyepaper.com/products/good-display-213-inch-uc8151c-e-ink-212x104-flexible-e-paper-panel-ultra-thin-e-ink-display-gdew0213i5f) |
+
+**Decision (2026-12-16): GDEY0154D67**, protected by the metal back plate; GDEW0213I5F is the
+alternative only. Refresh policy (the maker's minimum): full refresh after 5 consecutive partial or
+fast updates (spec v1.2, note under 7-2) and at least once every 24 h (spec, precaution 5, against
+"ghosting"/image sticking); store and ship it showing a white image. The spec also says not to put
+pressure on the panel (precaution 1).
 
 Why GDEY0154D67: 1.0 mm thick, full datasheet with currents, square format fits a 48 mm-wide
 bookmark head, same SSD1681 controller as the cheap Waveshare 1.54" module used in the prototype, so
@@ -162,7 +168,7 @@ with a few uA of drain (**unverified**), which is why the protector is on the bo
 External FETs: a common-drain dual N-MOSFET in a small package; specific part **unverified**, pick from
 the assembler's library with RDS(on) < 100 mOhm at 2.5 V gate drive.
 
-ESD: **TI TPD1E10B06** on VBUS (and on CC/pogo contacts): 5.5 V working, IEC 61000-4-2 +-30 kV,
+ESD: **TI TPD1E10B06** on VBUS (and on CC if needed): 5.5 V working, IEC 61000-4-2 +-30 kV,
 12 pF, 100 nA max leakage, 1.0 x 0.6 mm. [TI](https://www.ti.com/product/TPD1E10B06)
 
 ## 8. Battery voltage sensing
@@ -177,6 +183,7 @@ accuracy at that impedance).
 ## 9. Buttons (low profile, side actuated)
 
 Up gets the most presses: 300 turns/day for 3 years is ~330k presses, so cycle life matters.
+**Decision (2026-12-16): ALPS SKSLLAE010.** Slot switch is a long-press of Sync, so three switches.
 
 | | Recommended: **ALPS SKSLLAE010 / SKSLLBE010** | Alt 1: **Panasonic EVQ-P7A01P** | Alt 2: **C&K PTS820** (top actuated) |
 |---|---|---|---|
@@ -193,15 +200,41 @@ press them by accident.
 
 ## 10. Charging connector
 
-| Option | Height in the stack | Pros | Cons | Verdict |
-|---|---|---|---|---|
-| **Pogo/contact pads on the board edge + magnetic pogo cable** (recommended) | **0 mm**: 2-4 ENIG pads, the spring pins live in the cable | Thinnest, sealed, no wear on the device | Needs a matching magnetic cable or a 3D-printed clip; contacts must not mark paper (recess them) | Best for <= 4 mm |
-| USB-C mid-mount receptacle, e.g. **Molex 2169900002** (16 pins, 0.78 mm center height, mid-mount for a 0.8 mm board) | ~3.2 mm shell, sunk into a board cutout; overall shell height **unverified** | Any USB-C cable | Sets the minimum thickness at that end; needs 5.1 kOhm CC resistors; wall opening weakens the edge | Fits 5 mm, not 4 mm |
-| Alt USB-C: **GCT USB4510-03-1-A** (16-pin mid-mount, "1.6 mm") | **unverified** | | | |
-| Qi receiver (coil + receiver IC) | coil + ferrite + IC, adds ~1 mm under the battery (**unverified**) | Sealed | More parts, more height, heat next to the cell, slow | Rejected |
+**Decision (2026-12-16): USB-C, recessed (mid-mount) SMD receptacle.** The owner's rule: whichever
+is cheapest for one unit, pogo if the two are within ~$2.
 
-Links: [Molex 2169900002](https://www.digikey.ca/en/products/detail/molex/2169900002/13913748),
-[GCT USB4510-03-1-A](https://www.digikey.com/en/products/detail/gct/USB4510-03-1-A/15283202).
+### Cost for one unit
+
+| Item | USB-C | Pogo pads + magnetic cable |
+|---|---|---|
+| Device-side part | XUNPU **TYPEC-302-BRP16SC16**, JLCPCB/LCSC **C2835313** (16-pin, recessed SMD, Extended): price not shown on JLCPCB/LCSC pages, **estimate $0.20-0.50** | 4 ENIG pads: $0 (ENIG is already required by X3) |
+| Assembly fee | JLCPCB feeder fee for one Extended part: **$3** (Economic PCBA; $1.50 if the order is Standard PCBA, where every part pays) ([JLCPCB FAQ](https://jlcpcb.com/help/article/PCB-Assembly-FAQs)) | $0 |
+| Support parts | 2 x 5.1 kOhm CC pull-downs (Basic parts): **~$0.01** (estimate). Without them USB-C chargers give no 5 V | - |
+| Cable | $0: the owner already has USB-C cables | **Adafruit 5412** "Magnetic USB Charging Cable for 4 Pin 0.1" Magnetic Connector", 60 cm: **$4.95**; 4 spring pins at 2.54 mm pitch (VBUS, D+, D-, GND), magnets in the head; the mating DIY connector (Adafruit 5358) is not needed with bare pads ([Adafruit](https://www.adafruit.com/products/5412), [Digi-Key](https://www.digikey.com/en/products/detail/adafruit-industries-llc/5412/24639132)). Shipping assumed $0 by adding it to the Digi-Key prototype order |
+| Enclosure | wall opening: $0 | 2 magnets in the frame so a reversed head repels instead of shorting 5 V to GND: K&J **D21** (1/8" x 1/16" N42 disc), sold in packs of 10, listed at $1.10 for 1-49; whether that is per magnet or per pack is unclear: **$1.10-11** ([K&J](https://kjmagnetics.com/proddetail.asp?prod=D21)) |
+| Design risk | known receptacle footprint | the cable's head size and magnet layout are not published: buy it first, measure, likely one extra print iteration (**estimate** $0-5) |
+| **Total** | **~$3.2-3.5** | **~$6-21** |
+
+USB-C is at least ~$2.5 cheaper, so it wins under the rule. It also needs no special cable. Cost in
+thickness: the receptacle shell is about 3.26 mm (typical USB-C receptacle, **unverified** for this
+part; its datasheet was not reachable), which makes the connector end ~4.5 mm, still inside 5 mm
+(see `stackup.md`).
+
+Part details:
+- Recommended: XUNPU TYPEC-302-BRP16SC16, C2835313: 16-pin, recessed, SMD, 5 A, 10,000 mating cycles,
+  -45 to +85 C ([JLCPCB](https://jlcpcb.com/partdetail/TYPEC-302-BRP16SC16/C2835313),
+  [LCSC](https://www.lcsc.com/product-detail/C2835313.html)). Board thickness it is meant for and its
+  height above/below the board: **unverified**; the JLCPCB page marks assembly difficulty "high"
+  and "Standard only".
+- Alternative: Molex **2169900002** (mid-mount, 0.78 mm center height, 16 pins), ~$0.90 from a reseller
+  ([ichome](https://ichome.com/product-detail/molex/2169900002), not Digi-Key). Digi-Key lists it as
+  "Surface Mount, Right Angle; Through Hole", so its shell pegs may need through-hole/hand soldering
+  at the assembler (extra fee) ([Digi-Key](https://www.digikey.ca/en/products/detail/molex/2169900002/13913748)).
+- Rejected: pogo pads + Adafruit 5412 (cost above; record kept: 4 pads at 2.54 mm pitch if it is ever
+  revisited), Qi receiver (adds ~1 mm under the battery, **unverified**, more parts, heat).
+
+ESD: TPD1E10B06 on VBUS; D+/D- can stay unconnected (charge only), or route to the nRF52840 USB
+pins for a USB bootloader later.
 
 ## 11. Battery connector (no soldering)
 

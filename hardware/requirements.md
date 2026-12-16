@@ -20,10 +20,11 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 | ID | Requirement | Target / acceptance |
 |---|---|---|
 | F1 | Three buttons: Up, Down, Sync | Each press registers once (debounced), at any time, including from deep sleep |
-| F2 | Slot switch (4 slots) without a fourth button | Long-press Sync (>= 1 s) or Up+Down combo maps to `Input::NextSlot`; decided in firmware |
+| F2 | Slot switch (4 slots) without a fourth button | **Long-press Sync** (>= 1 s) maps to `Input::NextSlot` (decided 2026-12-16); a short press stays `Input::Sync` |
 | F3 | Button to screen latency | Page number visibly changed <= 0.5 s after press (panel partial update is 0.26 s [GDEY0154D67 spec]) |
 | F4 | Display shows page (up to 4 digits), slot (1-4), sync state (idle/syncing/synced/failed) and a pending-events or low-battery hint | Readable at arm's length; digits >= 10 mm tall on a 27 x 27 mm active area |
 | F5 | Display keeps the image with no power | Inherent to e-paper; device may be fully asleep for weeks with the last page shown |
+| F5a | Refresh policy: panel maker's minimum | Full refresh after **5** consecutive partial/fast updates, and at least **once every 24 h** (RTC wake if the bookmark was not used); white image before long storage [GDEY0154D67 spec v1.2, note under 7-2 and precaution 5] |
 | F6 | Page-event log in RAM, persisted to flash | Survives reset/brown-out; no more than the event in progress lost on a power cut |
 | F7 | Log capacity | >= 4096 events (45 KB at 11 B): >= 13 days at 300 turns/day without a sync. Overflow drops oldest and counts `dropped` (already in the core) |
 | F8 | Slot state persisted | Pages for 4 slots + current slot + `page_since_s` saved in flash, restored at boot (`Bookmark::restore`) |
@@ -49,7 +50,7 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 
 | ID | Requirement | Target |
 |---|---|---|
-| C1 | Charge from any USB 5 V source | USB-C cable or a magnetic pogo cable (see `parts.md`; choice is an open question) |
+| C1 | Charge from any USB 5 V source | **USB-C** recessed receptacle with 5.1 kOhm CC pull-downs, works with A-to-C and C-to-C cables (decided 2026-12-16 on cost, see `parts.md`) |
 | C2 | Charge current | 0.5 C to 1 C of the chosen cell (20-150 mA), set by one resistor |
 | C3 | Charge time | <= 3 h from empty |
 | C4 | Charging indication | Shown on the e-paper (firmware reads charger status pin), no LED needed |
@@ -70,12 +71,12 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 | ID | Requirement | Target |
 |---|---|---|
 | M1 | Total thickness | <= 5.0 mm (owner-accepted); stretch goal <= 4.0 mm. Breakdown in `stackup.md` |
-| M2 | Outline | Bookmark shape about 48 x 150 mm (proposal): the top ~45 mm sticks out of the book and holds display + buttons; the rest sits between pages and holds the battery |
+| M2 | Outline | About **48 x 150 mm** (approved 2026-12-16): the top ~45 mm sticks out of the book and holds display, buttons, electronics and USB-C; the rest sits between pages and holds the battery |
 | M3 | Mass | <= 25 g |
-| M4 | Buttons | Side- or top-actuated, travel >= 0.15 mm with a clear click, actuation force 1.6-2.2 N, life >= 300k cycles for Up (300 turns/day for 3 years) |
+| M4 | Buttons | ALPS SKSLLAE010 (decided 2026-12-16): side-actuated, travel >= 0.15 mm with a clear click, actuation force 1.6-2.2 N, life >= 300k cycles for Up (300 turns/day for 3 years) |
 | M5 | Display window | Covers the panel; panel never carries a point load |
-| M6 | Pressure in a closed book | Survives a stack of books on top (target 5 kg spread over the face) with no panel crack: needs a stiff back plate or a flexible panel |
-| M7 | Bending | Survives being flexed by page pressure; e-paper glass must not be the stiffest element (see open questions) |
+| M6 | Pressure in a closed book | Survives a stack of books on top (target 5 kg spread over the face) with no panel crack: rigid glass panel behind a **0.3 mm 304 stainless back plate** bonded to a printed frame (decided 2026-12-16) |
+| M7 | Bending | Survives being flexed by page pressure; the back plate, not the panel glass, carries bending loads. Plate stops short of the module antenna (R2) |
 | M8 | Drop | 1 m onto a hard floor, 10 times, no functional damage |
 | M9 | Temperature | Operates 0-40 C (panel spec is 0-50 C operating [GDEY0154D67]) |
 | M10 | Paper safety | No sharp edges, no exposed conductive parts that can mark pages; smooth radius >= 1 mm on all edges |
@@ -93,5 +94,5 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 | ID | Requirement | Target |
 |---|---|---|
 | X1 | Board fully assembled by the PCB house | Single-sided placement where possible; parts from the assembler's library or turnkey-sourced |
-| X2 | No owner soldering | Display FPC into a ZIF connector; battery on a connector; programming via pogo-pad cable |
+| X2 | No owner soldering | Display FPC into a ZIF connector; battery on a connector; programming via a Tag-Connect-style SWD pad footprint |
 | X3 | PCB | 0.6 mm FR-4, 4 layers (module ground and antenna rules), ENIG finish (also for any exposed charge pads) |

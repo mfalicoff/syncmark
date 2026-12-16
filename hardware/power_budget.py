@@ -43,10 +43,15 @@ ADV_EVENT_UC = 14.0      # 3 channels x (~0.3 ms TX + ~0.2 ms RX + ~0.15 ms ramp
 CONN_AVG_MA = 1.0        # 15 ms connection interval, 2M PHY, CPU servicing GATT; conservative
 
 
+def full_refresh_mas() -> float:
+    """One full refresh including the CPU wake that starts it."""
+    return EPD_MA * (EPD_INIT_S + EPD_FULL_S) + CPU_MA * TURN_CPU_S
+
+
 def page_turn_mas(full_every: int) -> float:
     """Average charge per page turn, including the share of periodic full refreshes."""
     partial = EPD_MA * (EPD_INIT_S + EPD_PARTIAL_S) + CPU_MA * TURN_CPU_S
-    full = EPD_MA * (EPD_INIT_S + EPD_FULL_S) + CPU_MA * TURN_CPU_S
+    full = full_refresh_mas()
     if full_every <= 0:
         return partial
     return partial + (full - partial) / full_every
@@ -61,10 +66,13 @@ def sync_mas(adv_s: float, conn_s: float) -> float:
 
 
 def daily_mah(turns: float, syncs: float, full_every: int, adv_s: float, conn_s: float,
-              self_discharge_pct_month: float, capacity_mah: float, extra_sleep_ua: float = 0.0) -> dict:
+              self_discharge_pct_month: float, capacity_mah: float, extra_sleep_ua: float = 0.0,
+              daily_full: float = 1.0) -> dict:
     sleep_ua = sum(SLEEP_UA.values()) + extra_sleep_ua
     sleep = sleep_ua * 24 / 1000.0
-    turn = turns * page_turn_mas(full_every) / 3600.0
+    # GDEY0154D67 spec, precautions (5): refresh at least every 24 h against image sticking.
+    # Counted on top of the page-turn refreshes (conservative on days with reading).
+    turn = (turns * page_turn_mas(full_every) + daily_full * full_refresh_mas()) / 3600.0
     sync = syncs * sync_mas(adv_s, conn_s) / 3600.0
     selfd = capacity_mah * self_discharge_pct_month / 100.0 / 30.0
     return {"sleep": sleep, "turns": turn, "sync": sync, "self": selfd,
@@ -84,7 +92,9 @@ def main() -> None:
     ap.add_argument("--turns", type=float, nargs="+", default=[50, 150, 300], help="page turns per day")
     ap.add_argument("--syncs", type=float, default=1, help="syncs per day")
     ap.add_argument("--full-every", type=int, default=5,
-                    help="full refresh after this many partial ones (Good Display recommends 5; 0 = never)")
+                    help="full refresh after this many partial ones (GDEY0154D67 spec 7-2 note: 5; 0 = never)")
+    ap.add_argument("--daily-full", type=float, default=1.0,
+                    help="extra full refreshes per day (GDEY0154D67 spec precaution 5: at least every 24 h)")
     ap.add_argument("--adv-s", type=float, default=5.0, help="advertising time per sync, s")
     ap.add_argument("--conn-s", type=float, default=5.0, help="connected time per sync, s")
     ap.add_argument("--usable", type=float, default=0.8,
@@ -103,6 +113,7 @@ def main() -> None:
     print(f"  {'total':40s} {sum(SLEEP_UA.values()) + a.extra_sleep_ua:6.3f} uA")
     print(f"Per page turn (avg, full every {a.full_every}): {page_turn_mas(a.full_every):.3f} mA*s"
           f" = {page_turn_mas(a.full_every) / 3.6:.3f} uAh")
+    print(f"Daily anti-ghosting full refreshes: {a.daily_full:g} x {full_refresh_mas():.3f} mA*s")
     print(f"Per sync ({a.adv_s:g} s adv + {a.conn_s:g} s connected): {sync_mas(a.adv_s, a.conn_s):.2f} mA*s"
           f" = {sync_mas(a.adv_s, a.conn_s) / 3.6:.2f} uAh")
     print()
@@ -113,7 +124,7 @@ def main() -> None:
               f" {'mAh/day':>8s} {'days':>6s} {'days*':>6s}")
         for name, cap, mm in BATTERIES:
             d = daily_mah(turns, a.syncs, a.full_every, a.adv_s, a.conn_s, a.self_discharge, cap,
-                          a.extra_sleep_ua)
+                          a.extra_sleep_ua, a.daily_full)
             usable = cap * a.usable
             days = usable / d["total"]
             days_no_sd = usable / (d["total"] - d["self"])

@@ -17,7 +17,11 @@ The device is asleep almost all the time. Three things cost energy:
 2. **Page turn**: the button's port event wakes the CPU, it runs the state machine, appends the
    event to flash, resets and initialises the panel, writes both RAM banks and starts a partial
    update. The CPU sleeps while the panel's BUSY line is high. Every `--full-every` turns, a full
-   refresh replaces the partial one (Good Display recommends one after 5 partials).
+   refresh replaces the partial one.
+   Refresh policy (owner decision 2026-12-16: the panel maker's minimum), from the GDEY0154D67 spec
+   v1.2: a full refresh after **5** consecutive partial/fast updates (note under section 7-2), and a
+   refresh at least **once every 24 h** (precaution 5). The script counts the daily one on top
+   (`--daily-full 1`), which double-counts it on reading days: conservative.
 3. **Sync**: advertise at 20 ms until the phone connects, stay connected while Status, Events
    and the Ack go through, plus two partial updates ("syncing", "synced").
 
@@ -34,6 +38,7 @@ Battery self-discharge is added as its own column because it is larger than the 
 | CPU running from flash, DC/DC (ICPU0) | 3.3 mA | [nRF52840 PS, CPU](https://docs.nordicsemi.com/bundle/ps_nrf52840/page/_tmp/nrf52840/autodita/CURRENT/parameters.i_cpu.html) |
 | Panel current during an update (Iopr_VCI, typ) | 1.5 mA | GDEY0154D67 spec, section 7-2 |
 | Partial / full update time | 0.26 s / 2.0 s | GDEY0154D67 spec, section 7-2 |
+| Full refresh frequency | every 5 partials + 1 per 24 h | GDEY0154D67 spec, note under 7-2 and precaution 5 |
 | Radio TX 0 dBm / RX 1 Mbps, DC/DC | 6.40 / 6.26 mA | [nRF52840 PS, radio](https://docs.nordicsemi.com/bundle/ps_nrf52840/page/_tmp/nrf52840/autodita/CURRENT/parameters.i_radio.html) |
 | CPU awake per page turn | 30 ms | **estimate** (SPI writes 2 x 5000 bytes at 8 MHz = 10 ms, plus init and flash) |
 | Panel reset/init before the waveform | 10 ms at 1.5 mA | **estimate** |
@@ -49,30 +54,33 @@ that saving, so it overstates consumption by roughly 10-20 %.
 
 ## Results
 
-Defaults: 1 sync/day, full refresh every 5 page turns, 5 s advertising + 5 s connected.
+Defaults: 1 sync/day, full refresh every 5 page turns plus one per day, 5 s advertising + 5 s
+connected.
 
 Per action: **0.285 uAh per page turn** (average incl. full refreshes; 0.14 uAh for a partial alone),
-**2.6 uAh per sync**. Sleep floor: **4.8 uA = 0.116 mAh/day**.
+**0.87 uAh per daily full refresh**, **2.6 uAh per sync**. Sleep floor: **4.8 uA = 0.116 mAh/day**.
 
-| Page turns/day | Battery | mAh | Cell mm | Sleep | Turns | Sync | Self-dis. | mAh/day | **Days** | Days, no self-dis. |
+| Page turns/day | Battery | mAh | Cell mm | Sleep | Turns + refresh | Sync | Self-dis. | mAh/day | **Days** | Days, no self-dis. |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 50 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.014 | 0.003 | 0.043 | 0.176 | **196** | 259 |
-| 50 | DNK302030 | 120 | 3.0 | 0.116 | 0.014 | 0.003 | 0.120 | 0.253 | **380** | 722 |
-| 50 | PGEB016144 | 200 | 1.0 | 0.116 | 0.014 | 0.003 | 0.200 | 0.333 | **481** | 1204 |
-| 150 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.043 | 0.003 | 0.043 | 0.204 | **168** | 213 |
-| 150 | DNK302030 | 120 | 3.0 | 0.116 | 0.043 | 0.003 | 0.120 | 0.281 | **341** | 595 |
-| 150 | PGEB016144 | 200 | 1.0 | 0.116 | 0.043 | 0.003 | 0.200 | 0.361 | **443** | 991 |
-| 300 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.086 | 0.003 | 0.043 | 0.247 | **139** | 168 |
-| 300 | DNK302030 | 120 | 3.0 | 0.116 | 0.086 | 0.003 | 0.120 | 0.324 | **296** | 470 |
-| 300 | PGEB016144 | 200 | 1.0 | 0.116 | 0.086 | 0.003 | 0.200 | 0.404 | **396** | 784 |
+| 50 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.015 | 0.003 | 0.043 | 0.177 | **195** | 257 |
+| 50 | DNK302030 | 120 | 3.0 | 0.116 | 0.015 | 0.003 | 0.120 | 0.254 | **378** | 718 |
+| 50 | PGEB016144 | 200 | 1.0 | 0.116 | 0.015 | 0.003 | 0.200 | 0.334 | **479** | 1196 |
+| 150 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.044 | 0.003 | 0.043 | 0.205 | **168** | 212 |
+| 150 | DNK302030 | 120 | 3.0 | 0.116 | 0.044 | 0.003 | 0.120 | 0.282 | **340** | 592 |
+| 150 | PGEB016144 | 200 | 1.0 | 0.116 | 0.044 | 0.003 | 0.200 | 0.362 | **442** | 986 |
+| 300 | GM201030-PCB | 43 | 2.0 | 0.116 | 0.086 | 0.003 | 0.043 | 0.248 | **139** | 168 |
+| 300 | DNK302030 | 120 | 3.0 | 0.116 | 0.086 | 0.003 | 0.120 | 0.325 | **295** | 468 |
+| 300 | PGEB016144 | 200 | 1.0 | 0.116 | 0.086 | 0.003 | 0.200 | 0.405 | **395** | 780 |
 
 Stress cases (150 turns/day unless noted):
 
 | Case | GM201030-PCB 43 mAh | PGEB016144 200 mAh |
 |---|---|---|
-| Default | 168 d | 443 d |
-| 300 turns, 3 syncs/day, 30 s advertising + 10 s connected each | 127 d | 374 d |
+| Default | 168 d | 442 d |
+| 300 turns, 3 syncs/day, 30 s advertising + 10 s connected each | 126 d | 373 d |
 | Panel left in RAM-retaining sleep (+20 uA, `--extra-sleep-ua 20`) | 50 d | 190 d |
+
+The daily anti-ghosting refresh changes the results by under 1 %.
 
 ## What this means
 
@@ -84,7 +92,7 @@ Stress cases (150 turns/day unless noted):
   low-leakage charger and protector, no dividers.
 - RAM retention costs ~1.7 uA of the 3.16 uA. Keeping only the RAM blocks the log uses (or
   persisting the log to flash and turning RAM off) can cut the floor by ~1 uA.
-- Full refreshes are about half of page-turn energy at "every 5". Running them every 20 turns or on
-  slot change only is a UX decision, not a battery one.
+- Full refreshes are about half of page-turn energy at "every 5" (the maker's minimum, now the
+  default). Running them less often would save little battery and risks ghosting.
 - Validate on the prototype with the PPK2: sleep floor, one page turn, one sync. Replace the
   estimates above with measured charges.

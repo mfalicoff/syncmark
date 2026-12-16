@@ -9,16 +9,17 @@ is a written spec and a prototype plan; there is no schematic or PCB yet.
 | Block | Choice | Key number |
 |---|---|---|
 | BLE module | Insight SiP **ISP1807-LR** (nRF52840, antenna in package); fallback Raytac MDBT50Q-1MV2 | 8 x 8 x **1.0 mm** |
-| Display | Good Display **GDEY0154D67**, 1.54" 200 x 200, SSD1681 | 1.0 mm thick, 0.26 s partial, 1 uA deep sleep |
+| Display | Good Display **GDEY0154D67**, 1.54" 200 x 200, SSD1681 (rigid glass, behind a metal back plate) | 1.0 mm thick, 0.26 s partial, 1 uA deep sleep; full refresh after 5 partials and at least every 24 h |
 | Battery | PowerStream **PGEB016144** LiPo, 200 mAh; fallback GM201030-PCB 43 mAh | **1.0 mm** thick |
 | Charger | TI **BQ25101** | 75 nA leakage, 1.6 x 0.9 mm |
 | Regulator | none: nRF52840 runs from the cell on VDDH, REG0 feeds the panel | |
 | Battery sense | nRF52840 SAADC VDDHDIV5 | no parts |
 | Protection | ABLIC **S-82M1A** + dual FET; TI TPD1E10B06 ESD | 0.6 uA |
-| Buttons | ALPS **SKSLLAE010** (600k cycles); Panasonic EVQ-P7A01P if height wins | side push, 1.6 mm above PCB |
-| Charging | edge pads + magnetic pogo cable (USB-C mid-mount as fallback) | 0 mm added |
-| **Battery life** | 150 page turns/day, 1 sync/day | **~5 months (43 mAh) to over a year (200 mAh)** |
-| **Thickness** | parts side by side, not stacked | **~3.5 mm** recommended build, ~4.5 mm conservative |
+| Buttons | ALPS **SKSLLAE010** (600k cycles); slot switch = long-press Sync | side push, 1.6 mm above PCB |
+| Charging | **USB-C recessed (mid-mount) receptacle**, XUNPU TYPEC-302-BRP16SC16 (JLCPCB C2835313) | cheapest option, ~$3.5 vs ~$6+ for pogo |
+| Enclosure | printed frame + **0.3 mm 304 stainless back plate** | protects the glass panel |
+| **Battery life** | 150 page turns/day, 1 sync/day | **168 days (43 mAh) to 442 days (200 mAh)** |
+| **Thickness** | parts side by side, not stacked | **~4.4 mm** at the USB-C end, 2.7-3.3 mm over the rest of the head, 2.3 mm over the battery |
 
 ## Files
 
@@ -42,33 +43,37 @@ firmware and the power numbers get validated before a custom PCB is ordered.
   on-board ZIF connector and the battery plugs in (or the cell vendor/assembler attaches it).
 - nRF52840 is the MCU. ESP32-C3 is the only alternative worth keeping in mind, and only if direct
   Wi-Fi to BookOrbit is ever wanted (thicker module, higher sleep current, no Renode).
-- The bookmark is about 48 x 150 mm with the display and buttons in the part that sticks out of the
-  book (proposal, see open questions).
 - Figures marked **unverified** in the other files could not be confirmed from a manufacturer or
   distributor page and need checking before the PCB is ordered.
 
-## Open questions for the owner
+## Decisions (2026-12-16)
 
-1. **Outline and layout.** Is ~48 x 150 mm with the display in the top part that sticks out of the
-   book right? It decides the cell (44 x 61 mm needs 48 mm width) and whether the display is readable
-   while the book is closed.
-2. **Charging: pogo pads or USB-C?** Pads + a magnetic cable keep it ~3.5 mm and sealed but need a
-   special cable; USB-C takes any cable but sets the thickness at ~4.4 mm at that end.
-3. **Display: rigid 1.54" glass or flexible 2.13"?** Glass (GDEY0154D67) has the best data and is
-   square; the flexible GDEW0213I5F (0.3 mm, less documented) survives book pressure without a
-   metal stiffener.
-4. **Full-refresh policy.** Good Display recommends a full refresh (2 s, flashes) after 5 partial
-   ones. Every 5 page turns, every 20, or only on slot change / sync? Battery impact is small either
-   way; it is a ghosting vs flashing trade-off.
-5. **Slot switch gesture.** Long-press Sync or Up+Down together?
-6. **Button life vs height.** EVQ-P7 is lower (1.35 mm) but rated 100k cycles (~2 years at 150
-   turns/day on Up); ALPS SKSL is 1.6 mm and 600k cycles.
-7. **Enclosure.** 3D-printed (SLA/MJF) shell, or printed frame with a thin metal back plate for
-   stiffness? Who prints it (service vs own printer)?
-8. **Protocol gaps found while specifying** (would change `syncmark-core`, not done here):
+Agreed with the owner:
+
+1. **Outline:** about 48 x 150 mm. The display, buttons and electronics sit in the head that sticks
+   out of the book; the battery sits in the tail between the pages.
+2. **Charging: USB-C** (recessed/mid-mount receptacle). The rule was "cheapest for one unit, pogo if
+   within ~$2". USB-C is about $3.5 (connector + JLCPCB extended-part fee; the owner already has
+   cables). Pogo is about $6 at best and up to ~$21 (Adafruit 5412 magnetic cable + polarity magnets),
+   with the cable's head geometry unpublished. The gap is over $2, so USB-C. Breakdown in
+   [parts.md](parts.md#10-charging-connector).
+3. **Display:** rigid glass GDEY0154D67 (fully specified). The metal back plate protects it; the
+   flexible GDEW0213I5F stays as an alternative only.
+4. **Full refresh:** the panel maker's minimum. GDEY0154D67 spec v1.2: a full refresh after 5
+   consecutive partial/fast updates (note under 7-2), and a refresh at least every 24 h against image
+   sticking (precaution 5). Both are the defaults in `power_budget.py`.
+5. **Slot switch:** long-press Sync.
+6. **Buttons:** ALPS SKSLLAE010 (600k presses).
+7. **Enclosure:** printed frame with a metal back plate: 0.3 mm 304 stainless (see
+   [stackup.md](stackup.md)). 5 mm still holds.
+8. **Prototype budget:** about $150, approved.
+
+## Open questions
+
+1. **Protocol gaps** (to be handled in `syncmark-core` separately, not here):
    - No battery level in the Status frame; the app cannot warn about a low battery.
    - Time is seconds since boot. After a reset (battery swap, brown-out, firmware update) the clock
      restarts at 0, so events logged before the reset get wrong wall-clock times at the next sync.
      A boot counter or "epoch" in Status/events, or persisting the RTC offset, would fix it.
-   - Pending count is `u16`; fine for the 4096-event log proposed here.
-9. **Budget.** Phase 1 prototype is about $150 (DK + panel module + PPK2). OK?
+2. Who prints the frame (service such as JLC3DP/PCBWay SLA, or an own printer), and who cuts the
+   back plate (laser-cut sheet service)? Affects the 0.6 mm wall assumption.
