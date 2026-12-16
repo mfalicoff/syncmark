@@ -7,9 +7,17 @@
 //! - Events (`kind = 2`): `count u8`, then `count` events of `slot u8, page u16, start_s u32, duration_s u32`
 //!
 //! A sync is one Status frame followed by Events frames holding the `pending` events in order.
+//! An Events frame may hold fewer than [`EVENTS_PER_FRAME`] events (e.g. on a link with a small
+//! ATT MTU, see [`events_per_frame`]); the companion only counts events.
+//!
+//! The companion answers with one [`Control`] message (a GATT write, same `[VERSION, kind]`
+//! header, kinds distinct from the frames above):
+//!
+//! - Ack (`kind = 3`): `count u16`: the companion stored the first `count` events.
+//! - SyncFailed (`kind = 4`): no body; the companion could not take the sync.
 
 use crate::SLOTS;
-use crate::bookmark::PageEvent;
+use crate::bookmark::{Input, PageEvent};
 
 /// Version 2 added `resets` and `battery_mv` to Status.
 pub const VERSION: u8 = 2;
@@ -17,10 +25,24 @@ pub const VERSION: u8 = 2;
 pub const MAX_FRAME: usize = 244;
 const KIND_STATUS: u8 = 1;
 const KIND_EVENTS: u8 = 2;
+const KIND_ACK: u8 = 3;
+const KIND_SYNC_FAILED: u8 = 4;
 const EVENT_LEN: usize = 11;
 const EVENTS_HEADER: usize = 3;
 pub const EVENTS_PER_FRAME: usize = (MAX_FRAME - EVENTS_HEADER) / EVENT_LEN;
-const STATUS_LEN: usize = 2 + 1 + 2 * SLOTS + 4 + 2 + 2 + 1 + 2;
+/// Length of a Status frame, the smallest notification payload a sync needs.
+pub const STATUS_LEN: usize = 2 + 1 + 2 * SLOTS + 4 + 2 + 2 + 1 + 2;
+/// Longest [`Control`] message.
+pub const MAX_CONTROL: usize = 4;
+
+/// How many events fit in one Events frame when a notification carries at most `max_payload`
+/// bytes (ATT MTU - 3). `None` if not even a Status frame fits.
+pub fn events_per_frame(max_payload: usize) -> Option<usize> {
+    if max_payload < STATUS_LEN {
+        return None;
+    }
+    Some(((max_payload.min(MAX_FRAME) - EVENTS_HEADER) / EVENT_LEN).max(1))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -162,6 +184,54 @@ pub fn decode(frame: &[u8]) -> Result<Frame<'_>, DecodeError> {
     }
 }
 
+/// A message from the companion to the bookmark, written to the bookmark's control
+/// characteristic after a sync.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// The companion stored the first `count` events of the sync.
+    Ack { count: u16 },
+    /// The companion could not take the sync; the bookmark keeps everything.
+    SyncFailed,
+}
+
+impl Control {
+    pub fn encode<'a>(&self, buf: &'a mut [u8; MAX_CONTROL]) -> &'a [u8] {
+        buf[0] = VERSION;
+        match *self {
+            Control::Ack { count } => {
+                buf[1] = KIND_ACK;
+                buf[2..4].copy_from_slice(&count.to_le_bytes());
+                &buf[..4]
+            }
+            Control::SyncFailed => {
+                buf[1] = KIND_SYNC_FAILED;
+                &buf[..2]
+            }
+        }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let [version, kind, ref body @ ..] = *bytes else { return Err(DecodeError::TooShort) };
+        if version != VERSION {
+            return Err(DecodeError::UnsupportedVersion(version));
+        }
+        match (kind, body) {
+            (KIND_ACK, &[lo, hi]) => Ok(Control::Ack { count: u16::from_le_bytes([lo, hi]) }),
+            (KIND_SYNC_FAILED, []) => Ok(Control::SyncFailed),
+            (KIND_ACK | KIND_SYNC_FAILED, _) => Err(DecodeError::BadLength),
+            (other, _) => Err(DecodeError::UnknownKind(other)),
+        }
+    }
+
+    /// The bookmark input this message stands for.
+    pub fn input(self) -> Input {
+        match self {
+            Control::Ack { count } => Input::Acked { count },
+            Control::SyncFailed => Input::SyncFailed,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,5 +265,38 @@ mod tests {
         assert_eq!(decode(&[VERSION, 7]), Err(DecodeError::UnknownKind(7)));
         assert_eq!(decode(&[VERSION, KIND_STATUS, 0]), Err(DecodeError::BadLength));
         assert_eq!(decode(&[VERSION, KIND_EVENTS, 2, 0, 0]), Err(DecodeError::BadLength));
+    }
+
+    #[test]
+    fn control_messages_round_trip() {
+        for msg in [Control::Ack { count: 0 }, Control::Ack { count: 4096 }, Control::Ack { count: u16::MAX }, Control::SyncFailed] {
+            let mut buf = [0; MAX_CONTROL];
+            let bytes = msg.encode(&mut buf);
+            assert_eq!(Control::decode(bytes), Ok(msg));
+        }
+        let mut buf = [0; MAX_CONTROL];
+        assert_eq!(Control::Ack { count: 0x0102 }.encode(&mut buf), &[VERSION, KIND_ACK, 0x02, 0x01]);
+        assert_eq!(Control::Ack { count: 7 }.input(), Input::Acked { count: 7 });
+        assert_eq!(Control::SyncFailed.input(), Input::SyncFailed);
+    }
+
+    #[test]
+    fn rejects_bad_control_messages() {
+        assert_eq!(Control::decode(&[VERSION]), Err(DecodeError::TooShort));
+        assert_eq!(Control::decode(&[1, KIND_ACK, 0, 0]), Err(DecodeError::UnsupportedVersion(1)));
+        assert_eq!(Control::decode(&[VERSION, KIND_ACK, 0]), Err(DecodeError::BadLength));
+        assert_eq!(Control::decode(&[VERSION, KIND_SYNC_FAILED, 0]), Err(DecodeError::BadLength));
+        assert_eq!(Control::decode(&[VERSION, KIND_STATUS, 0, 0]), Err(DecodeError::UnknownKind(KIND_STATUS)));
+        // Frames and control messages never share a kind.
+        assert_eq!(decode(&[VERSION, KIND_ACK, 0, 0]), Err(DecodeError::UnknownKind(KIND_ACK)));
+    }
+
+    #[test]
+    fn events_per_frame_follows_the_mtu() {
+        assert_eq!(events_per_frame(20), None, "default ATT MTU 23 cannot carry a status frame");
+        assert_eq!(events_per_frame(STATUS_LEN), Some(1));
+        assert_eq!(events_per_frame(244), Some(EVENTS_PER_FRAME));
+        assert_eq!(events_per_frame(512), Some(EVENTS_PER_FRAME), "never above MAX_FRAME");
+        assert_eq!(events_per_frame(100), Some(8));
     }
 }
