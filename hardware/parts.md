@@ -41,7 +41,10 @@ stage supplies the 3.0 V rail for the display. Fewer parts, no extra quiescent c
 | Links | [Digi-Key highlight](https://www.digikey.com/en/product-highlight/i/insight-sip/isp1807-bluetooth-module), [ISP1807-LR-RS](https://www.digikey.com/en/products/detail/insight-sip/ISP1807-LR-RS/10231699), [datasheet R19](https://www.mouser.lt/datasheet/3/1572/1/isp_ble_DS1807.pdf) | [Digi-Key](https://www.digikey.com/en/products/detail/raytac/MDBT50Q-1MV2/13677591), [spec Ver.K](https://cdn.sparkfun.com/assets/4/7/4/3/8/_nRF52840__MDBT50Q-1MV2___MDBT50Q-P1MV2_Ver.K_spec.pdf), [LCSC](https://www.lcsc.com/product-detail/C5118826.html) | [datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-c3-mini-1_datasheet_en.pdf) |
 
 Why ISP1807: 1.0 mm tall instead of 2.05 mm, which takes the module out of the thickness budget,
-and all crystals are inside. MDBT50Q-1MV2 is the safer first board (bigger pads, larger community,
+and all crystals are inside. Placement (datasheet R19 §4.3): the antenna is the 4 mm pad-free half
+of the module, opposite the pin-1 row; put that edge on the board edge with an **18 x 4 mm
+keep-out** along the edge (no metal, traces or parts on any layer). The datasheet gives no
+distance to housing metal; the enclosure keeps the steel plate 3 mm from the keep-out. MDBT50Q-1MV2 is the safer first board (bigger pads, larger community,
 same SoC and firmware) if PCBWay cannot source the ISP1807. ESP32-C3 only makes sense if direct
 Wi-Fi to BookOrbit is ever wanted; it costs thickness, sleep current and the Renode path.
 
@@ -101,7 +104,7 @@ parts. From the GDEY0154D67 reference circuit (spec section 9):
 | R2 | Current sense (RESE) | 2.2 Ohm | |
 | C3, C4 | | 4.7 uF / 25 V | |
 | C2, C5-C12 | | 1 uF / 25 V (x9) | 0402 X5R |
-| J1 | 24-pin, 0.5 mm FPC ZIF | **Hirose FH19C-24S-0.5SH(10)**, 0.9 mm tall, bottom contact, for 0.2 mm FPC | [Digi-Key](https://www.digikey.jp/en/products/detail/hirose-electric-co-ltd/FH19C-24S-0-5SH-10/4283400). Not found at LCSC; any 24P 0.5 mm 0.9-1.0 mm-high ZIF from the LCSC library works. Panel FPC contact side vs. connector contact side: **unverified**, check against the panel drawing |
+| J1 | 24-pin, 0.5 mm FPC ZIF | **Hirose FH19SC-24S-0.5SH(10)**, 0.9 mm tall, 14.0 mm wide, bottom contact, for **0.3 mm** FPC. Was FH19C, which takes 0.2 mm FPC; the GDEY0154D67 tail is 0.30 +-0.05 mm at the contacts (panel drawing) | [Hirose catalog](https://static.chipdip.ru/lib/701/DOC043701746.pdf). Not found at LCSC; any 24P 0.5 mm 0.9-1.0 mm-high ZIF **for 0.3 mm FPC** from the LCSC library works. Panel FPC contact side vs. connector contact side: **unverified**, check against the panel drawing |
 | U - | Rail switch | optional P-FET or load switch on VCI | Lets firmware cut the panel fully and satisfies errata 202 |
 
 BS1 tied low (4-wire SPI). Pins: SCLK, SDI, CS, DC, RES, BUSY (6 GPIOs). TSCL/TSDA unused.
@@ -195,8 +198,14 @@ Up gets the most presses: 300 turns/day for 3 years is ~330k presses, so cycle l
 | Links | [Arrow](https://www.arrow.com/en/products/sksllae010/alps-electric), [LBE datasheet](https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/1912111437_ALPSALPINE-SKSLLBE010_C358617.pdf) | [Panasonic](https://industry.panasonic.com/global/en/products/control/switch/light-touch/number/evqp7a01p), [LCSC](https://www.lcsc.com/product-detail/C79167.html) | [C&K](https://www.ckswitches.com/media/1474/pts820.pdf) |
 
 C&K PTS847 (side, 0.95 mm above PCB) came up in search but its datasheet was not read: **unverified**.
-The enclosure needs flexible actuator tabs or a membrane over the switches so book pages never
-press them by accident.
+SKSL mounting ([catalog](https://tech.alpsalpine.com/cms.media/product_catalog_ta_02_sksl_en_2120525d14.pdf),
+[LCSC drawing](https://datasheet.lcsc.com/datasheet/pdf/145c98696c6aee397418d13baef3ac6e.pdf?productCode=C358617)):
+body 4.5 x 2.1 mm (2.6 with the stem), 1.6 mm above and 0.6 mm below the PCB top, board notch
+3.9 +-0.05 mm wide and >= 1.75 mm deep, stem ~0.5 mm proud of the body, recommended actuator a
+flat ~2 mm tip. The ALPS spec asks for a 0.6 mm board; this design uses 1.2 mm (USB-C sink depth),
+so the lower body hangs free in the notch: confirm with ALPS or on the first board. The enclosure
+actuates them with flexure tabs in the side walls (`enclosure/README.md`), so book pages cannot
+press them.
 
 ## 10. Charging connector
 
@@ -216,16 +225,20 @@ is cheapest for one unit, pogo if the two are within ~$2.
 | **Total** | **~$3.2-3.5** | **~$6-21** |
 
 USB-C is at least ~$2.5 cheaper, so it wins under the rule. It also needs no special cable. Cost in
-thickness: the receptacle shell is about 3.26 mm (typical USB-C receptacle, **unverified** for this
-part; its datasheet was not reachable), which makes the connector end ~4.5 mm, still inside 5 mm
-(see `stackup.md`).
+thickness: the shell is ~3.16 mm tall and sinks 1.60 mm below the PCB top (XUNPU drawing below),
+which is why the board is 1.2 mm thick: on the taped steel plate the shell bottom ends flush with
+the back face in a plate notch, and the head is 4.38 mm (see `stackup.md`, `enclosure/`).
 
 Part details:
 - Recommended: XUNPU TYPEC-302-BRP16SC16, C2835313: 16-pin, recessed, SMD, 5 A, 10,000 mating cycles,
   -45 to +85 C ([JLCPCB](https://jlcpcb.com/partdetail/TYPEC-302-BRP16SC16/C2835313),
-  [LCSC](https://www.lcsc.com/product-detail/C2835313.html)). Board thickness it is meant for and its
-  height above/below the board: **unverified**; the JLCPCB page marks assembly difficulty "high"
-  and "Standard only".
+  [LCSC](https://www.lcsc.com/product-detail/C2835313.html)); the JLCPCB page marks assembly
+  difficulty "high" and "Standard only". From the XUNPU drawing rev A
+  ([LCSC PDF](https://datasheet.lcsc.com/datasheet/pdf/2918a1bf683b19bfd271ed9fd11ad324.pdf?productCode=C2835313),
+  titled "sinks into a 1.6 mm board"): opening 8.34 x 2.56 mm, shell 6.50 mm long (7.20 with pin
+  tails), 11.24 mm across the tabs, shell bottom 1.60 below the PCB top, board cutout 9.24 x 6.70 mm
+  from the board edge, shell front flush with the board edge. Outer shell ~8.94 x 3.16 mm is scaled
+  from the drawing, not dimensioned: **unverified**.
 - Alternative: Molex **2169900002** (mid-mount, 0.78 mm center height, 16 pins), ~$0.90 from a reseller
   ([ichome](https://ichome.com/product-detail/molex/2169900002), not Digi-Key). Digi-Key lists it as
   "Surface Mount, Right Angle; Through Hole", so its shell pegs may need through-hole/hand soldering

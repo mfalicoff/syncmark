@@ -71,22 +71,22 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 | ID | Requirement | Target |
 |---|---|---|
 | M1 | Total thickness | <= 5.0 mm (owner-accepted); stretch goal <= 4.0 mm. Breakdown in `stackup.md` |
-| M2 | Outline | About **48 x 150 mm** (approved 2026-12-16): the top ~45 mm sticks out of the book and holds display, buttons, electronics and USB-C; the rest sits between pages and holds the battery |
-| M3 | Mass | <= 25 g |
+| M2 | Outline | About 48 x 150 mm approved 2026-12-16; the CAD makes it **49 x 150 mm** so the 44 mm cell fits inside 2.0 mm walls. The head (display, buttons, electronics, USB-C) sticks out of the book; the tail holds the battery between the pages. Layout: `enclosure/out/placement.png` |
+| M3 | Mass | <= 25 g. **Not met by the CAD: ~42 g**, of which the 0.3 mm steel plate is ~16 g (open question in `enclosure/README.md`) |
 | M4 | Buttons | ALPS SKSLLAE010 (decided 2026-12-16): side-actuated, travel >= 0.15 mm with a clear click, actuation force 1.6-2.2 N, life >= 300k cycles for Up (300 turns/day for 3 years) |
 | M5 | Display window | Covers the panel; panel never carries a point load |
 | M6 | Pressure in a closed book | Survives a stack of books on top (target 5 kg spread over the face) with no panel crack: rigid glass panel behind a **0.3 mm 304 stainless back plate** bonded to a printed frame (decided 2026-12-16) |
-| M7 | Bending | Survives being flexed by page pressure; the back plate, not the panel glass, carries bending loads. Plate stops short of the module antenna (R2) |
+| M7 | Bending | Survives being flexed by page pressure; the back plate, not the panel glass, carries bending loads. Plate stops 3 mm short of the antenna keep-out (R2) and is notched under the USB-C shell |
 | M8 | Drop | 1 m onto a hard floor, 10 times, no functional damage |
 | M9 | Temperature | Operates 0-40 C (panel spec is 0-50 C operating [GDEY0154D67]) |
-| M10 | Paper safety | No sharp edges, no exposed conductive parts that can mark pages; smooth radius >= 1 mm on all edges |
+| M10 | Paper safety | No sharp edges, no exposed conductive parts that can mark pages; radius >= 1 mm on the front edges, 0.8 mm on the back perimeter (the frame lip that hides the steel edge is 1.2 mm wide; a 1 mm radius there would leave a knife edge) |
 
 ## Radio and compliance
 
 | ID | Requirement | Target |
 |---|---|---|
 | R1 | BLE module | nRF52840-based, pre-certified (FCC/CE at least), integrated antenna |
-| R2 | Antenna keep-out | Follow the module's ground/copper keep-out; antenna end of the module at the outer edge, away from the battery and any metal back plate |
+| R2 | Antenna keep-out | ISP1807: antenna edge of the module on the board edge, 18 x 4 mm keep-out (no copper, traces or parts on any layer) along that edge [datasheet R19 §4.3]; away from the battery and the metal back plate (plate >= 3 mm from the keep-out) |
 | R3 | TX power | 0 dBm default, configurable up to +8 dBm |
 
 ## Manufacturing
@@ -95,4 +95,4 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 |---|---|---|
 | X1 | Board fully assembled by the PCB house | Single-sided placement where possible; parts from the assembler's library or turnkey-sourced |
 | X2 | No owner soldering | Display FPC into a ZIF connector; battery on a connector; programming via a Tag-Connect-style SWD pad footprint |
-| X3 | PCB | 0.6 mm FR-4, 4 layers (module ground and antenna rules), ENIG finish (also for any exposed charge pads) |
+| X3 | PCB | **1.2 mm** FR-4 (was 0.6: the USB-C receptacle sinks 1.6 mm below the board top, see `stackup.md`), 4 layers (module ground and antenna rules), ENIG finish. Outline and keep-outs: `enclosure/out/pcb-outline.dxf` |

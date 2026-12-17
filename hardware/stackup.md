@@ -1,132 +1,90 @@
 # SyncMark thickness stack-up
 
-**Verdict: 5 mm holds with the decided build (USB-C, metal back plate): about 4.4 mm at the USB-C
-receptacle, 3.1-3.3 mm over the rest of the head, 2.3 mm over the battery.** This works only
-because the parts sit side by side along the bookmark; stacking everything in one column would be
-about 6.4 mm.
+**Verdict: 5 mm holds. The CAD in [`enclosure/`](enclosure/README.md) gives a flat 4.38 mm head
+and a 2.63 mm tail.** The head is set by the side-push buttons and the USB-C receptacle (both
+~1.6 mm above a 1.2 mm PCB); the tail by the 1.0 mm cell under a 1.0 mm printed face. This works
+only because the parts sit side by side; stacking everything in one column would be ~6.4 mm.
 
-What drives thickness, in order: **the USB-C receptacle** (~3.26 mm shell, **unverified** for the
-chosen part), **the battery**, **the enclosure faces** (1.0-1.2 mm per zone), then the radio module
-(only if it is the 2 mm MDBT50Q).
+The numbers below come from `enclosure/params.py` and are checked by `enclosure/run.sh` (results
+in [`enclosure/out/checks.md`](enclosure/out/checks.md)). An earlier hand estimate (before the
+CAD) is kept in the last column of the zone table for comparison.
 
-## Layout (approved 2026-12-16, ~48 x 150 mm)
+## Layout (~49 x 150 mm; drawing: [`enclosure/out/placement.png`](enclosure/out/placement.png))
 
 ```
- ┌──────────────── head: sticks out of the book (~45 mm) ─────── USB-C ──┐
- │  [ e-paper 31.8 x 37.3 ]   [module*][charger][ZIF]   buttons on edges  │
- ├───────────────── tail: between the pages (~105 mm) ───────────────────┤
- │  [ LiPo pouch, 44 x 61 x 1.0 mm ]                                      │
- └───────────────────────────────────────────────────────────────────────┘
-   back plate: 0.3 mm stainless under everything except the module corner (*)
+ ┌ module (antenna edge, no plate) ──── USB-C ──────────── lanyard ┐  head, Y 80-150
+ │ Sync ▶   [ e-paper in a PCB cutout, on the steel ]   ◀ Up / Down │  4.38 mm
+ │ ─ ─ ─ ─ ─ ─ ─ ─ book edge (Y ~104) ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ │
+ │   boost parts   FPC ─▶ ZIF   SWD pads, protector, battery plug    │
+ ├──────────────── 6.5 mm ramp ──────────────────────────────────────┤
+ │  [ LiPo pouch, 44 x 61 x 1.0 mm ]                                 │  tail, 2.63 mm
+ └───────────────────────────────────────────────────────────────────┘
+   back plate: 0.3 mm stainless under everything except the antenna edge and the USB-C shell
 ```
-
-The thickest point (USB-C) is in the head, outside the book; the tail that sits between pages is
-the thinnest part, so the bookmark is a slight wedge.
 
 ## Enclosure: printed frame + metal back plate (decided 2026-12-16)
 
-| Part | Suggestion | Why |
+| Part | Choice | Why |
 |---|---|---|
-| Back plate | **0.3 mm 304 stainless steel**, laser-cut, deburred, edges inside the frame lip; bonded with 0.1 mm PSA | Bending stiffness scales with E x t^3: 193 GPa x 0.3^3 is about 10 x that of a 0.6 mm printed resin wall (~2.5 GPa, **assumption**), while being thinner. 304 is non-magnetic and does not rust |
-| Plate cut-out | Plate stops short of the module's antenna corner; that corner keeps a 0.6 mm printed back | Metal near the antenna detunes it (R2); follow the module's keep-out drawing |
-| Alternative plate | 0.4 mm 6061 aluminium | Lighter, similar stiffness (69 GPa x 0.4^3), 0.1 mm thicker, softer surface |
-| Frame | SLA or MJF print: front face 0.6 mm with a 0.5 mm clear window over the panel, side walls, button flexures | Printing service or own printer: open question in the README |
+| Back plate | **0.3 mm 304 stainless** (OSH Cut 0.012" shim stock; SendCutSend has nothing under 0.76 mm), inset 1.2 mm under a frame lip; bonded with **3M 468MP** (0.13 mm) | Bending stiffness scales with E x t^3: 193 GPa x 0.3^3 is about 10 x that of a 0.6 mm printed resin wall (~2.5 GPa, **assumption**), while being thinner. 304 is non-magnetic and does not rust |
+| Plate notches | Stops 3 mm short of the module's 18 x 4 mm antenna keep-out; a second notch under the USB-C shell, whose bottom is flush with the back face | Metal near the antenna detunes it (R2); the shell sinks 1.6 mm below the PCB top |
+| Alternative plate | 0.4 mm 6061 aluminium | Lighter (-9 g), 85 % of the stiffness (69 GPa x 0.4^3), 0.1 mm thicker |
+| Frame | SLA resin at JLC3DP (wall >= 0.8 mm rule): 1.0 mm face, 2.0 mm side walls (1.2 lip + 0.8 bond land), bezel ring, button flexures in the side walls, solid tail tip | Service rules in `enclosure/README.md` |
 
-The panel spec itself says not to put pressure on the panel (GDEY0154D67 spec, precaution 1): the
-plate carries book pressure and bending, and the panel is bonded to it through the PCB.
+The panel spec says not to put pressure on the panel (GDEY0154D67 spec, precaution 1). The panel
+sits in a cutout of the 1.2 mm PCB, taped straight to the plate; the board around it is 0.2 mm
+taller than the glass, the bezel stays 0.4 mm above it and the window 2.45 mm above it.
 
-## Assumptions (not from datasheets)
+## Fixed inputs
 
-| Item | Value | Why |
+| Item | Value | Source |
 |---|---|---|
-| Printed wall, each face | 0.6 mm | Practical minimum for SLA/MJF (**assumption**) |
-| Back plate + adhesive | 0.3 + 0.1 = 0.4 mm | Sheet gauge + PSA tape (**assumption**) |
-| Display window | 0.5 mm clear PC/PMMA bonded in the front face (**assumption**) | Protects the glass from point loads |
-| Adhesive / foam layers | 0.1 mm each | Typical PSA tape (**assumption**) |
-| Component-to-wall clearance | 0.1 mm | Tolerance (**assumption**) |
+| Printed face | 1.0 mm | JLC3DP SLA: >= 0.8 mm, 1.0 mm for ~50 mm spans |
+| Back plate + tape | 0.30 + 0.13 = 0.43 mm | OSH Cut shim stock; 3M 468MP |
+| PCB | **1.2 mm** (was 0.6) | The XUNPU USB-C sinks 1.60 mm below the PCB top (drawing rev A): on a 1.2 mm board on the plate its bottom lands flush with the back face |
+| Display window | 0.5 mm clear polycarbonate, flush with the face, on a printed ledge | design choice |
+| Part to face clearance | 0.15 mm | design choice (JLC SLA tolerance +-0.2 mm on the part, much less locally) |
 | Battery swelling allowance | 0.2 mm | ~8-10 % of cell thickness, **unverified** rule of thumb |
-| PCB | 0.6 mm | Standard thin FR-4 option at JLCPCB/PCBWay |
 
-## Zone stacks (mm)
+## Zone stacks (mm, from the CAD)
 
-### Display zone (head)
+| Zone | Stack, back to front | Needed | **CAD** | Hand estimate before |
+|---|---|---|---|---|
+| Button edge | plate 0.30, tape 0.13, PCB 1.20, SKSLLAE010 1.60 above the PCB, 0.15, face 1.00 | 4.38 | **4.38** | 3.3 |
+| USB-C | shell 3.16 **[I]** from Z 0.03 (plate notch), 0.19, face 1.00 | 4.34 | **4.38** | 4.4 |
+| Electronics (module) | 0.43, PCB 1.20, ISP1807 1.00, 0.15, face 1.00 | 3.78 | **4.38** | 3.1 |
+| Display | 0.43, panel 1.00, 2.45 air, window 0.50 (flush) | 2.58 | **4.38** | 2.7 |
+| FPC / ZIF (inside the book) | 0.43, PCB 1.20, FH19SC 0.90, 0.15, face 1.00 | 3.68 | **4.38** | - |
+| Battery (tail) | 0.43, cell 1.00, swell 0.20, face 1.00 | 2.63 | **2.63** | 2.3 |
 
-Nothing is placed on the PCB under the panel.
-
-| Layer | Thickness | Source |
-|---|---|---|
-| Front window | 0.5 | assumption |
-| Adhesive | 0.1 | assumption |
-| GDEY0154D67 panel | 1.0 | Good Display spec v1.2 |
-| Foam / adhesive | 0.1 | assumption |
-| PCB | 0.6 | |
-| Back plate + PSA | 0.4 | assumption |
-| **Total** | **2.7** | |
-
-### Electronics zone (head, module corner keeps a printed back)
-
-| Layer | ISP1807 (chosen) | MDBT50Q (fallback) | Source |
-|---|---|---|---|
-| Front face | 0.6 | 0.6 | assumption |
-| Clearance | 0.1 | 0.1 | assumption |
-| Tallest top-side part | 1.2 (47 uH inductor, height **unverified**; module 1.0, ZIF 0.9) | 2.05 (module) | parts.md |
-| PCB | 0.6 | 0.6 | |
-| Printed back (antenna corner) | 0.6 | 0.6 | assumption |
-| **Total** | **3.1** | **3.95** | |
-
-### Button edge (head)
-
-| Layer | SKSLLAE010 (chosen, half-mount) |
-|---|---|
-| Front face + clearance | 0.7 |
-| Switch above PCB | 1.6 (body sinks 0.6 into a board cutout) |
-| PCB | 0.6 |
-| Back plate + PSA | 0.4 |
-| **Total** | **3.3** |
-
-### USB-C receptacle (head edge)
-
-| Layer | Thickness |
-|---|---|
-| Front face + clearance | 0.7 |
-| Receptacle shell (board sits in its recess) | ~3.26 (**unverified** for XUNPU TYPEC-302-BRP16SC16) |
-| Back plate + PSA | 0.4 |
-| **Total** | **~4.4** (4.6 with a printed back instead of the plate) |
-
-### Battery zone (tail)
-
-| Layer | PGEB016144 (chosen) | GM201030-PCB | DNK302030 |
-|---|---|---|---|
-| Front face | 0.6 | 0.6 | 0.6 |
-| Back plate + PSA | 0.4 | 0.4 | 0.4 |
-| Adhesive | 0.1 | 0.1 | 0.1 |
-| Cell | 1.0 | 2.0 | 3.0 |
-| Swelling allowance | 0.2 | 0.2 | 0.2 |
-| **Total** | **2.3** | **3.3** | **4.3** |
-
-The protector, FETs and battery connector (Pico-EZmate Slim, 1.2 mm mated) sit on a PCB tongue at
-the head end of the cell, so they fall in the electronics-zone budget.
+The head is one flat face (a stepped face would save nothing at the tallest points and look
+worse). The old estimate had the buttons on a 0.6 mm PCB and a 0.6 mm face, and had the USB shell
+at 3.26 mm with the board in its middle; the real drawing puts the board on top of the shell's
+lower 1.6 mm, which is what moves the PCB to 1.2 mm.
 
 ## Builds
 
-| Build | Display | Electronics | Buttons | USB-C | Battery | **Max** |
-|---|---|---|---|---|---|---|
-| **Decided:** ISP1807, SKSLLAE010, PGEB016144, USB-C, steel plate | 2.7 | 3.1 | 3.3 | 4.4 | 2.3 | **4.4** |
-| Fallback parts: MDBT50Q, DNK302030 | 2.7 | 3.95 | 3.3 | 4.4 | 4.3 | **4.4** |
-| Worst case: fallback parts, printed back instead of plate | 2.9 | 3.95 | 3.5 | 4.6 | 4.5 | **4.6** |
-| Everything stacked in one column (for reference) | | | | | | **6.4** |
+| Build | Head | Tail | **Max** |
+|---|---|---|---|
+| **Decided:** ISP1807, SKSLLAE010, PGEB016144, USB-C, 0.3 mm steel | 4.38 | 2.63 | **4.38** |
+| 0.4 mm aluminium plate | 4.48 | 2.73 | 4.48 |
+| MDBT50Q module (2.05 mm) | 4.38 (module 4.83 locally) | 2.63 | **4.83** |
+| DNK302030 cell (3.0 mm) | 4.38 | 4.63 | 4.63 |
+| Everything stacked in one column (for reference) | | | ~6.4 |
 
-Margin to 5 mm: ~0.6 mm. The one number that could eat it is the USB-C shell height; check the
-XUNPU drawing (or measure a sample) before freezing the frame.
+Margin to 5 mm: 0.62 mm. The one unverified number left in the head is the USB-C shell height
+(3.16 mm scaled from the drawing, not dimensioned): measure a sample.
 
 ## Mechanical risks
 
-- **Panel glass under book pressure.** Handled by the steel plate; keep the panel bonded flat to the
-  PCB/plate with no voids, and leave a 0.1-0.2 mm gap between window and glass so a press on the
-  window does not load the panel.
-- **USB-C opening** weakens the head edge; put the receptacle between frame ribs and let the plate
-  run under it.
+- **Panel glass under book pressure.** Handled by the plate, the PCB pocket and the bezel gap
+  above. Bond the panel flat to the plate with no voids (press it through the window opening with
+  a flat foam pad during assembly).
+- **USB-C opening** weakens the end wall; the PCB tongue fills the slot under the shell and the
+  bridge above it is 0.99 mm.
 - **Battery under pressure.** Pouch cells tolerate even pressure but not point loads or bending;
-  keep the tail flat with no ribs pressing on the cell.
-- **Antenna.** Keep the plate and the cell away from the module's antenna end per its keep-out
-  drawing; module at the head's outer corner.
+  the tail has no ribs over the cell.
+- **Antenna.** Plate 3 mm from the keep-out, USB shell 7.2 mm; the datasheet gives no housing
+  metal distance, so verify range on the first board (requirement F12).
+- **Mass.** ~42 g with the steel plate (target 25 g): see the open questions in
+  [`enclosure/README.md`](enclosure/README.md).

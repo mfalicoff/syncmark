@@ -2,7 +2,8 @@
 
 Spec for the physical bookmark: a thin e-paper bookmark with Up / Down / Sync buttons and BLE to the
 phone app, which relays everything to BookOrbit. No Wi-Fi, no credentials on the device. This pass
-is a written spec and a prototype plan; there is no schematic or PCB yet.
+is a written spec, a prototype plan and a parametric enclosure CAD ([enclosure/](enclosure/README.md))
+that fixes the PCB outline and placement; there is no schematic or PCB yet.
 
 ## Summary
 
@@ -17,9 +18,9 @@ is a written spec and a prototype plan; there is no schematic or PCB yet.
 | Protection | ABLIC **S-82M1A** + dual FET; TI TPD1E10B06 ESD | 0.6 uA |
 | Buttons | ALPS **SKSLLAE010** (600k cycles); slot switch = long-press Sync | side push, 1.6 mm above PCB |
 | Charging | **USB-C recessed (mid-mount) receptacle**, XUNPU TYPEC-302-BRP16SC16 (JLCPCB C2835313) | cheapest option, ~$3.5 vs ~$6+ for pogo |
-| Enclosure | printed frame + **0.3 mm 304 stainless back plate** | protects the glass panel |
+| Enclosure | printed frame (JLC3DP SLA) + **0.3 mm 304 stainless back plate**, 3M 468MP tape; CAD in [enclosure/](enclosure/README.md) | 49 x 150 mm, ~42 g; panel in a PCB cutout on the steel |
 | **Battery life** | 150 page turns/day, 1 sync/day | **168 days (43 mAh) to 442 days (200 mAh)** |
-| **Thickness** | parts side by side, not stacked | **~4.4 mm** at the USB-C end, 2.7-3.3 mm over the rest of the head, 2.3 mm over the battery |
+| **Thickness** | parts side by side, not stacked (from the CAD) | **4.38 mm** flat head (buttons and USB-C set it), **2.63 mm** over the battery |
 
 ## Files
 
@@ -30,6 +31,7 @@ is a written spec and a prototype plan; there is no schematic or PCB yet.
 | [power-budget.md](power-budget.md) | Energy model, sources for every figure, days per charge |
 | [power_budget.py](power_budget.py) | The script behind it: `nix shell nixpkgs#python3 -c python3 hardware/power_budget.py --help` |
 | [stackup.md](stackup.md) | Thickness per zone and per build; what drives the 5 mm |
+| [enclosure/](enclosure/README.md) | Parametric build123d model of the frame and plate: STEP/STL/DXF, PCB outline and placement drawing, checks, renders, ordering and assembly |
 | [prototype-bom.md](prototype-bom.md) | Solderless dev-kit prototype to buy first, current measurement, Renode/Wokwi mapping |
 
 How they fit: requirements set the targets; parts picks components against them; power-budget and
@@ -78,5 +80,11 @@ Agreed with the owner:
 
 ## Open questions
 
-1. Who prints the frame (service such as JLC3DP/PCBWay SLA, or an own printer), and who cuts the
-   back plate (laser-cut sheet service)? Affects the 0.6 mm wall assumption.
+1. ~~Who prints the frame and who cuts the back plate?~~ The enclosure CAD assumes a print
+   service, JLC3DP SLA resin (wall >= 0.8 mm, so the face is 1.0 mm, not the 0.6 mm assumed
+   before), and OSH Cut 0.012" 304 shim stock for the plate (SendCutSend has no stainless under
+   0.76 mm). Costs and assembly: [enclosure/README.md](enclosure/README.md). Confirm whether you
+   own a printer.
+2. From the CAD: mass ~42 g vs the 25 g target, 49 mm width, 1.2 mm PCB, cell termination, button
+   sides, material, plate source, lanyard hole. See
+   [enclosure/README.md](enclosure/README.md#open-questions-for-the-owner).
