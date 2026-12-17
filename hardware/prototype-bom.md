@@ -131,14 +131,21 @@ Phase 2 total: about **$44** plus shipping (reuses the PPK2 and jumper wires fro
   to the panel and the board's SPI flash / font chip. This is the panel rail switch the custom board
   also wants (errata 202, `parts.md`).
 - **Battery voltage:** divider on **D0 / P0.02 (AIN0)**, enabled through a second TPS22916 by
-  **D5 / P0.05 (ADC_EN)**; Seeed's example multiplies the reading by 7.16.
+  **D5 / P0.05 (ADC_EN)**. The divider is **10k / 10k (R28 / R29), so the pin sees half the cell
+  voltage**; Seeed's example multiplies a 12-bit reading by 7.16 V, i.e. about 2 x the SAADC's
+  3.6 V full scale.
+- **USB:** the EN04 has no USB connector of its own: the USB-C port is the XIAO's. The XIAO's
+  5 V pad feeds the EN04's charger (VBUS, through fuse F1), and Q6 disconnects the XIAO's BAT pad
+  from the cell while USB is present, so the XIAO's own charger never sees the cell.
 - Size is not published ("TBD"); the XIAO itself is 21 x 17.5 mm.
 
-### Firmware changes for the EN04 (not done; for when phase 2 starts)
+### Firmware for the EN04 (done: `cargo build-en04`, see `firmware/README.md`)
 
-The firmware's pin map is in `firmware/README.md`. The EN04 needs (XIAO pad to nRF pin from Seeed's
-[XIAO nRF52840 Plus pin map](https://wiki.seeedstudio.com/XIAO_BLE/); EN04 signal from its KiCad
-netlist; buttons and battery pins also confirmed on the EN04 wiki):
+The firmware builds for the EN04 with `--features board-en04` (pin map in `firmware/src/board.rs`,
+flash layout in `syncmark_core::layout::EN04`, UF2 flashing, USB serial logs and a first power-on
+checklist in `firmware/README.md`). Pins re-checked against the EN04 V1.2 KiCad PCB (pad nets of
+the XIAO footprint) and Seeed's `Seeed_XIAO_nRF52840_Plus` Arduino variant (XIAO pad to nRF pin):
+all as below; the only correction is the flash / font chip CS handling.
 
 | Signal | DK build | EN04 |
 |---|---|---|
@@ -151,28 +158,36 @@ netlist; buttons and battery pins also confirmed on the EN04 wiki):
 | Panel power enable | none | **P1.11** (D6, high = on) |
 | Up / Down / Sync | P0.11 / P0.12 / P0.24 | **P0.03 / P0.28 / P0.04** (KEY1 / KEY2 / KEY3, D1 / D2 / D4, active low) |
 | Slot button | P0.25 | none: long-press Sync only (the product behaviour) |
-| Battery | VDD via SAADC | **P0.02 / AIN0** through the divider, enable **P0.05** high |
-| Board SPI flash / font chip CS | none | P1.01 / P0.19 (D13 / D12): keep high; they sit on the same rail as the panel |
+| Battery | VDD via SAADC | **P0.02 / AIN0** through the 10k / 10k divider, enable **P0.05** high |
+| Board SPI flash / font chip CS | none | P1.01 / P0.19 (D13 / D12): **left undriven**. Their 10k pull-ups go to the switched panel rail, so they are deselected whenever the chips are powered; driving them high with the rail off would back-power the chips |
 
-Other changes:
+What the verification found (details and sources in `firmware/README.md`, EN04 section):
 
-- **Memory layout:** the XIAO ships with a bootloader and SoftDevice S140 7.3.0 (Seeed's bootloader
-  file is `..._bootloader-0.6.1_s140_7.3.0.hex`). Assuming it follows the Adafruit nRF52 bootloader
-  layout (**unverified** for Seeed's fork), the application starts at **0x27000** and the bootloader
-  sits at 0xF4000-0x100000. `memory.x` must then move `FLASH` to start at 0x27000 and move
-  `STORAGE` below 0xF4000 (for example 0xD0000-0xF4000): the current top-of-flash storage
-  (0xDC000-0x100000) would erase the bootloader, and without SWD that bricks the board (recovery
-  needs SWD, which needs soldering). The SoftDevice stays in flash unused; whether nrf-sdc/MPSL
-  runs correctly behind the MBR's interrupt forwarding is **unverified**.
-- **Flashing:** build a UF2 (nRF52840 family ID `0xADA52840`) and copy it to the bootloader's USB
-  drive, or use the bootloader's serial DFU. Whether Seeed's bootloader for the Plus exposes the UF2
-  drive is **unverified**. `cargo run` with probe-rs does not apply.
-- **Logs:** no RTT without a probe; log over USB CDC (embassy-usb) or on the panel.
-- **DC on P0.31:** on the XIAO, P0.31 is also the input of its own battery divider (VBAT through
-  1 MOhm, enable P0.14). Seeed's code drives DC there, so it works, but expect some leakage through
-  that resistor and check P0.14 handling when measuring sleep current (**unverified**).
+- **Memory layout (verified from the factory image and the bootloader sources):** Seeed's
+  bootloader file for the Plus is `..._bootloader-0.6.2_s140_7.3.0.hex` (not 0.6.1), and the
+  version string inside it is `UF2 Bootloader 0.9.2-29-g6a9a6a3 ... s140 7.3.0`. MBR at 0x0,
+  S140 7.3.0 at 0x1000..0x27000, **application at 0x27000**, bootloader at 0xF4000 (UICR
+  0x10001014), MBR parameters at 0xFE000, settings at 0xFF000. Bootloader 0.9.x also reserves
+  0xEA000..0xF4000 for application data (UF2 refuses application blocks there) and stages a
+  bootloader update at 0xE0000..0xEA000. The storage therefore went to **0xBC000..0xE0000**, not
+  the 0xD0000..0xF4000 suggested before (that range overlaps both); the image may use
+  0x27000..0xBC000 (596 KiB). The build fails if the storage ever overlaps any of these.
+- **Interrupts:** the bootloader disables the SoftDevice and sets its forwarding to 0x27000; the
+  firmware does not rely on that chain and points VTOR at its own vector table (cortex-m-rt
+  `set-vtor`). With the SoftDevice disabled, MPSL / the SoftDevice Controller own the radio as on
+  the DK (reasoned; **unverified** on the board).
+- **Flashing:** the bootloader does expose a UF2 drive (`XIAO-BOOT`, Board-ID
+  `nRF52840-SeeedXiao-v1`, family `0xADA52840`): double-tap reset, copy
+  `target/en04/syncmark-en04.uf2` (built by `firmware/tools/en04-uf2.sh`). Serial DFU is not used
+  (it may stage an image over the storage). `cargo run` with probe-rs does not apply.
+- **Logs:** text lines over USB CDC-ACM (embassy-usb), only while VBUS is present.
+- **DC on P0.31:** still applies. P0.31 is also the input of the XIAO's own battery divider (its
+  BAT pad through 1 MOhm, low side 510 kOhm to P0.14), and on the EN04 the XIAO's BAT pad is fed
+  from the cell (Q6) whenever USB is absent: ~4 uA while DC is low, < 1 uA while high. The
+  firmware leaves P0.14 undriven and DC idles high after each update (**unverified** by
+  measurement).
 - Power: the XIAO runs from its own 3.3 V regulator (nRF52840 in normal mode, not the high-voltage
-  mode of the custom board).
+  mode of the custom board); the panel rail comes from the EN04's own TLV75801 through U16.
 
 ### Why not the other candidates
 
