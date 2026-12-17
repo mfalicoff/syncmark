@@ -1,13 +1,23 @@
-//! What the SyncMark e-paper shows, and the panel driver.
+//! What the SyncMark e-paper shows, and the panel drivers.
 //!
-//! - [`Framebuffer`]: the 200 x 200, 1 bit per pixel image in the SSD1681's RAM layout.
-//! - [`render`]: draws a [`View`] (the bookmark's [`Screen`] plus battery and radio state) with
-//!   `embedded-graphics`. Pure, so it is tested on the host.
-//! - [`ssd1681`]: an async driver for the panel controller (Waveshare 1.54" V2 module on the
-//!   prototype, GDEY0154D67 on the custom board).
+//! - [`Bitmap`]: a 1 bit per pixel image in the RAM layout of the Solomon controllers;
+//!   [`Framebuffer`] is the 200 x 200 one of the 1.54" panel, [`screen426::Framebuffer`] the
+//!   800 x 480 one of the 4.26" panel (Xteink X4).
+//! - [`render`]: draws a [`View`] (the bookmark's [`Screen`] plus battery and radio state) on the
+//!   200 x 200 panel with `embedded-graphics`; [`screen426::render`] does the same on the 4.26"
+//!   panel held in portrait. Pure, so both are tested on the host.
+//! - [`Panel`]: what the firmware's display task needs from a driver. Two drivers share the
+//!   command / reset / BUSY handling in [`bus`]:
+//!   - [`ssd1681`]: Waveshare 1.54" V2 module on the prototype, GDEY0154D67 on the custom board;
+//!   - [`ssd1677`]: Good Display GDEQ0426T82 (4.26", 800 x 480) in the Xteink X4.
 #![no_std]
 
+pub mod bus;
+pub mod screen426;
+pub mod ssd1677;
 pub mod ssd1681;
+#[cfg(test)]
+mod testbus;
 
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_10X20;
@@ -15,6 +25,7 @@ use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
+use syncmark_core::refresh::Refresh;
 use syncmark_core::{Screen, SyncStatus};
 
 pub const WIDTH: u32 = 200;
@@ -22,20 +33,32 @@ pub const HEIGHT: u32 = 200;
 /// Bytes in one full image (1 bit per pixel).
 pub const BUFFER_LEN: usize = (WIDTH * HEIGHT / 8) as usize;
 
-/// A 1-bit image laid out as the SSD1681 expects with data entry mode X+, Y+: rows top to
-/// bottom, 8 pixels per byte, leftmost pixel in the most significant bit, **1 = white**.
+/// A `W` x `H` 1-bit image laid out as the Solomon controllers (SSD1681, SSD1677) expect it:
+/// rows top to bottom, 8 pixels per byte, leftmost pixel in the most significant bit,
+/// **1 = white**. `LEN` must be `W * H / 8` (checked at compile time; stable Rust cannot compute
+/// it from `W` and `H` in the type).
 ///
 /// Draw with [`BinaryColor::On`] for black ink.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Framebuffer(pub [u8; BUFFER_LEN]);
+pub struct Bitmap<const W: u32, const H: u32, const LEN: usize>(pub [u8; LEN]);
 
-impl Framebuffer {
+/// The 200 x 200 image of the 1.54" panel (SSD1681).
+pub type Framebuffer = Bitmap<WIDTH, HEIGHT, BUFFER_LEN>;
+
+impl<const W: u32, const H: u32, const LEN: usize> Bitmap<W, H, LEN> {
+    pub const WIDTH: u32 = W;
+    pub const HEIGHT: u32 = H;
+
     /// An all-white image.
     pub const fn white() -> Self {
-        Self([0xff; BUFFER_LEN])
+        const {
+            assert!(W.is_multiple_of(8), "rows are whole bytes");
+            assert!(LEN == (W as usize) * (H as usize) / 8, "LEN must be W * H / 8");
+        }
+        Self([0xff; LEN])
     }
 
-    pub fn bytes(&self) -> &[u8; BUFFER_LEN] {
+    pub fn bytes(&self) -> &[u8; LEN] {
         &self.0
     }
 
@@ -45,10 +68,10 @@ impl Framebuffer {
 
     /// True if the pixel is black. Out-of-range pixels are white.
     pub fn is_black(&self, x: u32, y: u32) -> bool {
-        if x >= WIDTH || y >= HEIGHT {
+        if x >= W || y >= H {
             return false;
         }
-        let i = (y * WIDTH + x) as usize;
+        let i = (y * W + x) as usize;
         self.0[i / 8] & (0x80 >> (i % 8)) == 0
     }
 
@@ -56,38 +79,60 @@ impl Framebuffer {
     pub fn black_in(&self, area: Rectangle) -> u32 {
         area.points().filter(|p| p.x >= 0 && p.y >= 0 && self.is_black(p.x as u32, p.y as u32)).count() as u32
     }
+
+    /// Set one pixel (`true`: black). Out-of-range pixels are ignored.
+    pub fn set(&mut self, x: u32, y: u32, black: bool) {
+        if x >= W || y >= H {
+            return;
+        }
+        let i = (y * W + x) as usize;
+        let mask = 0x80u8 >> (i % 8);
+        if black {
+            self.0[i / 8] &= !mask;
+        } else {
+            self.0[i / 8] |= mask;
+        }
+    }
 }
 
-impl Default for Framebuffer {
+impl<const W: u32, const H: u32, const LEN: usize> Default for Bitmap<W, H, LEN> {
     fn default() -> Self {
         Self::white()
     }
 }
 
-impl OriginDimensions for Framebuffer {
+impl<const W: u32, const H: u32, const LEN: usize> OriginDimensions for Bitmap<W, H, LEN> {
     fn size(&self) -> Size {
-        Size::new(WIDTH, HEIGHT)
+        Size::new(W, H)
     }
 }
 
-impl DrawTarget for Framebuffer {
+impl<const W: u32, const H: u32, const LEN: usize> DrawTarget for Bitmap<W, H, LEN> {
     type Color = BinaryColor;
     type Error = core::convert::Infallible;
 
     fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, pixels: I) -> Result<(), Self::Error> {
         for Pixel(p, color) in pixels {
-            if p.x < 0 || p.y < 0 || p.x >= WIDTH as i32 || p.y >= HEIGHT as i32 {
+            if p.x < 0 || p.y < 0 {
                 continue;
             }
-            let i = (p.y as u32 * WIDTH + p.x as u32) as usize;
-            let mask = 0x80u8 >> (i % 8);
-            match color {
-                BinaryColor::On => self.0[i / 8] &= !mask,
-                BinaryColor::Off => self.0[i / 8] |= mask,
-            }
+            self.set(p.x as u32, p.y as u32, color == BinaryColor::On);
         }
         Ok(())
     }
+}
+
+/// An e-paper panel driver as a firmware's display task uses it: show `new` with a full or a
+/// partial refresh, then leave the panel asleep.
+#[allow(async_fn_in_trait, reason = "single-threaded embedded executors; no Send bound needed")]
+pub trait Panel {
+    /// The panel's image (a [`Bitmap`] of its size).
+    type Frame;
+    type Error;
+
+    /// Show `new`. For [`Refresh::Partial`], `previous` must be what the panel shows now (the
+    /// controller's differential waveform compares the two).
+    async fn update(&mut self, new: &Self::Frame, previous: &Self::Frame, refresh: Refresh) -> Result<(), Self::Error>;
 }
 
 /// The radio's part in what the screen shows.
@@ -209,7 +254,18 @@ pub fn render(view: &View, fb: &mut Framebuffer) {
 
     // Bottom bar: sync / radio state on the left, pending events on the right.
     Rectangle::new(Point::new(0, 156), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
-    let status = match (view.link, view.screen.sync) {
+    Text::with_text_style(status_text(view), Point::new(4, 170), text, left).draw(fb).ok();
+    if view.screen.pending > 0 {
+        line.clear();
+        let marker = if view.screen.dropped > 0 { "!" } else { "" };
+        line.push_fmt(format_args!("{}{}", marker, view.screen.pending));
+        Text::with_text_style(line.as_str(), Point::new(WIDTH as i32 - 4, 170), text, right).draw(fb).ok();
+    }
+}
+
+/// The sync / radio state line of the page screen (empty when idle with nothing to say).
+pub fn status_text(view: &View) -> &'static str {
+    match (view.link, view.screen.sync) {
         (Link::Searching, _) => "SEARCHING",
         (Link::Connected, SyncStatus::Idle) => "CONNECTED",
         (_, SyncStatus::Syncing) => "SYNCING",
@@ -217,13 +273,17 @@ pub fn render(view: &View, fb: &mut Framebuffer) {
         (_, SyncStatus::Failed) => "SYNC FAILED",
         (Link::Off, SyncStatus::Idle) if view.battery_mv != 0 && battery_percent(view.battery_mv) < LOW_BATTERY_PERCENT => "LOW BATTERY",
         (Link::Off, SyncStatus::Idle) => "",
-    };
-    Text::with_text_style(status, Point::new(4, 170), text, left).draw(fb).ok();
-    if view.screen.pending > 0 {
-        line.clear();
-        let marker = if view.screen.dropped > 0 { "!" } else { "" };
-        line.push_fmt(format_args!("{}{}", marker, view.screen.pending));
-        Text::with_text_style(line.as_str(), Point::new(WIDTH as i32 - 4, 170), text, right).draw(fb).ok();
+    }
+}
+
+/// The pairing screen's two instruction lines and its status, per state.
+pub fn pairing_texts(pairing: Pairing) -> (&'static str, &'static str, &'static str) {
+    match pairing {
+        Pairing::Waiting => ("Open the app,", "tap Pair", "PAIRING"),
+        Pairing::Passkey(_) => ("Type this code", "on the phone", "PAIRING"),
+        Pairing::Paired => ("Phone paired", "", "PAIRED"),
+        Pairing::Failed => ("Pairing failed", "", "TRY AGAIN"),
+        Pairing::NotPaired => ("No phone paired", "Hold + and -", "NOT PAIRED"),
     }
 }
 
@@ -240,13 +300,7 @@ fn render_pairing(view: &View, pairing: Pairing, fb: &mut Framebuffer) {
     draw_battery(fb, view.battery_mv);
     Rectangle::new(Point::new(0, 34), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
 
-    let (line1, line2, status) = match pairing {
-        Pairing::Waiting => ("Open the app,", "tap Pair", "PAIRING"),
-        Pairing::Passkey(_) => ("Type this code", "on the phone", "PAIRING"),
-        Pairing::Paired => ("Phone paired", "", "PAIRED"),
-        Pairing::Failed => ("Pairing failed", "", "TRY AGAIN"),
-        Pairing::NotPaired => ("No phone paired", "Hold + and -", "NOT PAIRED"),
-    };
+    let (line1, line2, status) = pairing_texts(pairing);
     let top = layout::PAIR_TEXT.top_left.y;
     Text::with_text_style(line1, Point::new(mid, top), text, center).draw(fb).ok();
     Text::with_text_style(line2, Point::new(mid, top + 20), text, center).draw(fb).ok();
@@ -353,7 +407,7 @@ fn draw_digit(fb: &mut Framebuffer, at: Point, digit: u8) {
 }
 
 /// A tiny fixed-capacity string for formatting labels without an allocator.
-mod heapless_str {
+pub(crate) mod heapless_str {
     use core::fmt::Write;
 
     pub struct Str<const N: usize> {

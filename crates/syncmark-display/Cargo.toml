@@ -1,6 +1,6 @@
 [package]
 name = "syncmark-display"
-description = "E-paper screen layout and async SSD1681 driver for the SyncMark bookmark (no_std)"
+description = "E-paper screen layouts and async SSD1681 / SSD1677 drivers for the SyncMark bookmark (no_std)"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
