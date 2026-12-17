@@ -7,6 +7,7 @@ import 'screens/bookmark_screen.dart';
 import 'screens/setup_screen.dart';
 import 'src/rust/api/syncmark.dart';
 import 'src/rust/frb_generated.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,8 +46,8 @@ class _SyncMarkRootState extends State<SyncMarkRoot> {
     final account = _account;
     return MaterialApp(
       title: 'SyncMark',
-      theme: ThemeData(colorSchemeSeed: Colors.teal),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
+      theme: syncMarkTheme(),
+      debugShowCheckedModeBanner: false,
       home: account == null
           ? SetupScreen(app: widget.app, store: widget.store, onConnected: (a) => setState(() => _account = a))
           : BookmarkScreen(

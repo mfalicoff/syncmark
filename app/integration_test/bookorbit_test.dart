@@ -109,15 +109,15 @@ void main() {
     await tester.pumpAndSettle();
 
     // Sign in with the KOReader sync user.
-    expect(find.text('Connect to BookOrbit'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Server'), serverUrl);
-    await tester.enterText(find.widgetWithText(TextField, 'KOReader username'), kosyncUser);
-    await tester.enterText(find.widgetWithText(TextField, 'KOReader password'), kosyncPassword);
-    await tester.tap(find.text('Connect'));
-    await waitFor(tester, find.text('No book in this slot'));
+    expect(find.byKey(const Key('connect')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('server')), serverUrl);
+    await tester.enterText(find.byKey(const Key('username')), kosyncUser);
+    await tester.enterText(find.byKey(const Key('password')), kosyncPassword);
+    await tester.tap(find.byKey(const Key('connect')));
+    await waitFor(tester, find.byKey(const Key('add-book')));
 
     // Choose the test book from BookOrbit's catalog, 300 pages, starting on page 100.
-    await tester.tap(find.text('No book in this slot'));
+    await tester.tap(find.byKey(const Key('add-book')));
     await tester.pumpAndSettle();
     await waitFor(tester, find.text('SyncMark Test Book'));
     await tester.tap(find.text('SyncMark Test Book'));
@@ -144,9 +144,9 @@ void main() {
     expect(app.view().pendingStats, greaterThan(0), reason: 'page turns queued as reading time');
 
     // Sync, and wait for the app to say it went through.
-    await tester.tap(find.text('Sync'));
+    await tester.tap(find.byKey(const Key('sync')));
     await waitFor(tester, find.textContaining('Synced '));
-    expect(find.text('Everything synced'), findsOneWidget);
+    expect(find.text('Up to date with BookOrbit'), findsOneWidget);
 
     // BookOrbit has the new position and more reading time.
     final percentage = await remotePercentage();

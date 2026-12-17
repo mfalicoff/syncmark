@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `hardware_source`, `lock`, `now_unix`, `open_at`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `view_of`
+// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `hardware_source`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `view_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PairedDevice`, `Saved`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
@@ -100,6 +100,9 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
 class BookmarkView {
   final int slot;
 
+  /// Every slot, in order (the current one is `slots[slot]`).
+  final List<SlotSummary> slots;
+
   /// The page to show: the hardware's from its last sync when [`Self::hardware_source`],
   /// otherwise the on-screen bookmark's.
   final int page;
@@ -109,6 +112,9 @@ class BookmarkView {
   final double? percentage;
   final int pendingStats;
   final int pendingProgress;
+
+  /// Reading time, in seconds, in the page stats waiting to go to BookOrbit.
+  final int pendingReadingSeconds;
   final bool syncInProgress;
 
   /// A SyncMark is paired and "use phone as bookmark" is off: pages come from the hardware,
@@ -119,11 +125,13 @@ class BookmarkView {
 
   const BookmarkView({
     required this.slot,
+    required this.slots,
     required this.page,
     this.book,
     this.percentage,
     required this.pendingStats,
     required this.pendingProgress,
+    required this.pendingReadingSeconds,
     required this.syncInProgress,
     required this.hardwareSource,
     required this.usePhoneAsBookmark,
@@ -133,11 +141,13 @@ class BookmarkView {
   @override
   int get hashCode =>
       slot.hashCode ^
+      slots.hashCode ^
       page.hashCode ^
       book.hashCode ^
       percentage.hashCode ^
       pendingStats.hashCode ^
       pendingProgress.hashCode ^
+      pendingReadingSeconds.hashCode ^
       syncInProgress.hashCode ^
       hardwareSource.hashCode ^
       usePhoneAsBookmark.hashCode ^
@@ -149,11 +159,13 @@ class BookmarkView {
       other is BookmarkView &&
           runtimeType == other.runtimeType &&
           slot == other.slot &&
+          slots == other.slots &&
           page == other.page &&
           book == other.book &&
           percentage == other.percentage &&
           pendingStats == other.pendingStats &&
           pendingProgress == other.pendingProgress &&
+          pendingReadingSeconds == other.pendingReadingSeconds &&
           syncInProgress == other.syncInProgress &&
           hardwareSource == other.hardwareSource &&
           usePhoneAsBookmark == other.usePhoneAsBookmark &&
@@ -476,6 +488,34 @@ class SlotBook {
           pageOffset == other.pageOffset &&
           storyFirstPage == other.storyFirstPage &&
           storyLastPage == other.storyLastPage;
+}
+
+/// One of the bookmark's slots, for the slot picker.
+class SlotSummary {
+  /// The book in the slot, if any.
+  final String? title;
+  final String? document;
+
+  /// The slot's page, as [`BookmarkView::page`] would show it for this slot.
+  final int page;
+
+  /// Share of the book read, 0-1, when a book is assigned.
+  final double? percentage;
+
+  const SlotSummary({this.title, this.document, required this.page, this.percentage});
+
+  @override
+  int get hashCode => title.hashCode ^ document.hashCode ^ page.hashCode ^ percentage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SlotSummary &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          document == other.document &&
+          page == other.page &&
+          percentage == other.percentage;
 }
 
 /// Where the story is in the paper copy (pages) and in the ebook (from an [`EbookOutline`]).

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../ble/bookmark_link.dart';
 import '../ble/hardware_sync.dart';
 import '../src/rust/api/syncmark.dart';
+import '../theme.dart';
 import 'pair_screen.dart';
 
 /// The SyncMark hardware: pair / unpair, last sync, battery, pages, page source.
@@ -80,12 +81,33 @@ class _DeviceScreenState extends State<DeviceScreen> {
     setState(() => _view = widget.app.setUsePhoneAsBookmark(enabled: enabled));
   }
 
+  Widget _infoRow(String label, String value, Key? key) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Row(
+      children: [
+        Text(label, style: geist(15, color: Palette.muted)),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Text(
+            value,
+            key: key,
+            textAlign: TextAlign.end,
+            style: geist(15, weight: FontWeight.w600),
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final device = _view.device;
     return Scaffold(
-      appBar: AppBar(title: const Text('SyncMark bookmark')),
-      body: ListView(padding: const EdgeInsets.all(16), children: device == null ? _unpaired() : _paired(device)),
+      appBar: AppBar(title: const Text('Bookmark device')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        children: device == null ? _unpaired() : _paired(device),
+      ),
     );
   }
 
@@ -115,63 +137,106 @@ class _DeviceScreenState extends State<DeviceScreen> {
       HardwarePhase.syncing => 'Syncing…',
     };
     return [
-      ListTile(
-        leading: const Icon(Icons.bookmark),
-        title: Text(device.name),
-        subtitle: Text(phase, key: const Key('phase')),
-        trailing: hardware.phase == HardwarePhase.syncing ? const CircularProgressIndicator() : null,
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: const BoxDecoration(color: Palette.violetTint, shape: BoxShape.circle),
+                child: hardware.phase == HardwarePhase.syncing
+                    ? const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: CircularProgressIndicator(strokeWidth: 3, color: Palette.violet),
+                      )
+                    : const Icon(Icons.bookmark_rounded, color: Palette.violet),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(device.name, style: theme.textTheme.titleLarge),
+                    const SizedBox(height: 2),
+                    Text(
+                      phase,
+                      key: const Key('phase'),
+                      style: geist(13, color: Palette.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      if (hardware.lastError != null)
+      if (hardware.lastError != null) ...[
+        const SizedBox(height: 8),
         Card(
           color: theme.colorScheme.errorContainer,
           child: ListTile(
             key: const Key('sync-error'),
-            leading: const Icon(Icons.error_outline),
-            title: const Text('Last sync failed'),
-            subtitle: Text(hardware.lastError!),
+            leading: Icon(Icons.error_outline_rounded, color: theme.colorScheme.onErrorContainer),
+            title: Text('Last sync failed', style: TextStyle(color: theme.colorScheme.onErrorContainer)),
+            subtitle: Text(hardware.lastError!, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
           ),
         ),
-      ListTile(
-        title: const Text('Last sync'),
-        trailing: Text(lastSync == null ? 'never' : ago(lastSync), key: const Key('last-sync')),
-      ),
-      ListTile(
-        title: const Text('Battery'),
-        trailing: Text(batteryText(status?.batteryMv), key: const Key('battery')),
-      ),
-      if (status != null)
-        ListTile(
-          title: const Text('Pages'),
-          subtitle: Text(
-            [for (var i = 0; i < status.pages.length; i++) 'Book ${i + 1}: ${status.pages[i]}'].join(' · '),
+      ],
+      const SizedBox(height: 8),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          child: Column(
+            children: [
+              _infoRow('Last sync', lastSync == null ? 'never' : ago(lastSync), const Key('last-sync')),
+              _infoRow('Battery', batteryText(status?.batteryMv), const Key('battery')),
+              if (status != null)
+                _infoRow(
+                  'Pages',
+                  [for (var i = 0; i < status.pages.length; i++) '${i + 1}: ${status.pages[i]}'].join(' · '),
+                  null,
+                ),
+              _infoRow(
+                'To send',
+                '${_view.pendingStats} page times, ${_view.pendingProgress} positions',
+                const Key('pending'),
+              ),
+            ],
           ),
         ),
-      if (status != null && status.droppedOnDevice > 0)
-        ListTile(
-          leading: const Icon(Icons.warning_amber),
-          title: Text('${status.droppedOnDevice} page turns were lost: the bookmark was full. Sync more often.'),
+      ),
+      if (status != null && status.droppedOnDevice > 0) ...[
+        const SizedBox(height: 8),
+        Card(
+          color: Palette.orangeTint,
+          child: ListTile(
+            leading: const Icon(Icons.warning_amber_rounded, color: Palette.orangeText),
+            title: Text(
+              '${status.droppedOnDevice} page turns were lost: the bookmark was full. Sync more often.',
+              style: const TextStyle(color: Palette.orangeText),
+            ),
+          ),
         ),
-      ListTile(
-        title: const Text('Waiting for BookOrbit'),
-        trailing: Text(
-          '${_view.pendingStats} page times, ${_view.pendingProgress} positions',
-          key: const Key('pending'),
+      ],
+      const SizedBox(height: 8),
+      Card(
+        child: SwitchListTile(
+          key: const Key('use-phone'),
+          title: const Text('Use phone as bookmark'),
+          subtitle: const Text('Turn pages on screen instead of on the SyncMark. Use one at a time.'),
+          value: _view.usePhoneAsBookmark,
+          onChanged: _setUsePhone,
         ),
       ),
-      SwitchListTile(
-        key: const Key('use-phone'),
-        title: const Text('Use phone as bookmark'),
-        subtitle: const Text('Turn pages on screen instead of on the SyncMark. Use one at a time.'),
-        value: _view.usePhoneAsBookmark,
-        onChanged: _setUsePhone,
-      ),
-      const SizedBox(height: 16),
-      OutlinedButton.icon(onPressed: _pair, icon: const Icon(Icons.sync_alt), label: const Text('Pair again')),
+      const SizedBox(height: 20),
+      OutlinedButton.icon(onPressed: _pair, icon: const Icon(Icons.sync_alt_rounded), label: const Text('Pair again')),
       const SizedBox(height: 8),
       OutlinedButton.icon(
         key: const Key('unpair'),
         onPressed: _unpair,
-        icon: const Icon(Icons.link_off),
+        icon: const Icon(Icons.link_off_rounded),
         label: const Text('Unpair'),
       ),
     ];

@@ -26,7 +26,7 @@ void main() {
     const account = Account(serverUrl: 'http://127.0.0.1:9', username: 'u', key: 'k');
 
     await tester.pumpWidget(SyncMarkRoot(app: app, store: MemoryAccountStore(account), account: account));
-    expect(find.text('No book in this slot'), findsOneWidget);
+    expect(find.byKey(const Key('add-book')), findsOneWidget);
     expect(pageShown(tester), '1');
 
     await tester.tap(find.byKey(const Key('up')));
@@ -35,7 +35,7 @@ void main() {
     await tester.pump();
     expect(pageShown(tester), '2');
 
-    await tester.tap(find.text('3'));
+    await tester.tap(find.byKey(const Key('slot-2')));
     await tester.pump();
     expect(pageShown(tester), '1', reason: 'slot 3 has its own page');
     expect(app.view().slot, 2);
@@ -45,6 +45,6 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('syncmark');
     final app = SyncMarkApp.open(path: '${dir.path}/state.json');
     await tester.pumpWidget(SyncMarkRoot(app: app, store: MemoryAccountStore()));
-    expect(find.text('Connect to BookOrbit'), findsOneWidget);
+    expect(find.byKey(const Key('connect')), findsOneWidget);
   });
 }

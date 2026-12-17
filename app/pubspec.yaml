@@ -65,6 +65,13 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # Geist (SIL Open Font License 1.1, fonts/Geist-OFL.txt), a variable font: weights come
+  # from its wght axis (see lib/theme.dart).
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: fonts/Geist.ttf
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

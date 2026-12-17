@@ -78,7 +78,7 @@ class _PairScreenState extends State<PairScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Pair a SyncMark')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         children: [
           Text('1. On the bookmark, hold + and − together for 5 seconds.', style: theme.textTheme.bodyLarge),
           const SizedBox(height: 4),

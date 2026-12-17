@@ -43,8 +43,21 @@ pub struct SlotBook {
     pub story_last_page: Option<u16>,
 }
 
+/// One of the bookmark's slots, for the slot picker.
+pub struct SlotSummary {
+    /// The book in the slot, if any.
+    pub title: Option<String>,
+    pub document: Option<String>,
+    /// The slot's page, as [`BookmarkView::page`] would show it for this slot.
+    pub page: u16,
+    /// Share of the book read, 0-1, when a book is assigned.
+    pub percentage: Option<f64>,
+}
+
 pub struct BookmarkView {
     pub slot: u8,
+    /// Every slot, in order (the current one is `slots[slot]`).
+    pub slots: Vec<SlotSummary>,
     /// The page to show: the hardware's from its last sync when [`Self::hardware_source`],
     /// otherwise the on-screen bookmark's.
     pub page: u16,
@@ -53,6 +66,8 @@ pub struct BookmarkView {
     pub percentage: Option<f64>,
     pub pending_stats: u32,
     pub pending_progress: u32,
+    /// Reading time, in seconds, in the page stats waiting to go to BookOrbit.
+    pub pending_reading_seconds: u32,
     pub sync_in_progress: bool,
     /// A SyncMark is paired and "use phone as bookmark" is off: pages come from the hardware,
     /// and the on-screen Up / Down buttons are disabled.
@@ -573,19 +588,38 @@ impl SyncMarkApp {
     }
 }
 
-fn view_of(s: &Saved) -> BookmarkView {
-    let slot = s.bookmark.slot;
+/// The page to show for `slot`: the hardware's from its last sync when it is the page source,
+/// otherwise the on-screen bookmark's.
+fn page_of(s: &Saved, slot: u8) -> u16 {
     let hardware_page = s.device.as_ref().and_then(|d| d.status.as_ref()).and_then(|st| st.pages.get(usize::from(slot)).copied());
-    let page = match (s.hardware_source(), hardware_page) {
+    match (s.hardware_source(), hardware_page) {
         (true, Some(page)) => page,
         // Paired but never synced: the page is unknown until the first sync; show 1.
         (true, None) => 1,
         (false, _) => s.bookmark.pages[usize::from(slot)],
-    };
+    }
+}
+
+fn view_of(s: &Saved) -> BookmarkView {
+    let slot = s.bookmark.slot;
+    let page = page_of(s, slot);
     let book = s.companion.book(slot);
     let in_flight = s.in_flight.as_ref();
+    let slots = (0..SLOTS as u8)
+        .map(|i| {
+            let page = page_of(s, i);
+            let book = s.companion.book(i);
+            SlotSummary {
+                title: book.map(|b| b.title.clone()),
+                document: book.map(|b| b.document.clone()),
+                page,
+                percentage: book.map(|b| b.percentage(page)),
+            }
+        })
+        .collect();
     BookmarkView {
         slot,
+        slots,
         page,
         percentage: book.map(|b| b.percentage(page)),
         book: book.map(|b| SlotBook {
@@ -598,6 +632,8 @@ fn view_of(s: &Saved) -> BookmarkView {
         }),
         pending_stats: (s.companion.outbox.pending_stats() + in_flight.map_or(0, Outbox::pending_stats)) as u32,
         pending_progress: (s.companion.outbox.pending_progress().len() + in_flight.map_or(0, |o| o.pending_progress().len())) as u32,
+        pending_reading_seconds: u32::try_from(s.companion.outbox.pending_seconds() + in_flight.map_or(0, Outbox::pending_seconds))
+            .unwrap_or(u32::MAX),
         sync_in_progress: in_flight.is_some(),
         hardware_source: s.hardware_source(),
         use_phone_as_bookmark: s.use_phone_as_bookmark,
@@ -643,6 +679,24 @@ mod tests {
         assert_eq!((view.page, view.pending_stats, view.pending_progress, view.sync_in_progress), (3, 2, 1, false));
         assert_eq!(view.book.unwrap().title, "Dune");
         assert_eq!(app.device_id(), device_id);
+    }
+
+    #[test]
+    fn view_summarises_every_slot_and_the_reading_time_to_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
+        app.press_at(Button::Up, T0 + 60).unwrap();
+        let view = app.press_at(Button::Up, T0 + 150).unwrap();
+        assert_eq!(view.pending_reading_seconds, 60 + 90, "the gaps between page turns");
+
+        let view = app.select_slot(2).unwrap();
+        assert_eq!(view.slots.len(), 4);
+        let dune = &view.slots[0];
+        assert_eq!((dune.title.as_deref(), dune.document.as_deref(), dune.page), (Some("Dune"), Some(DOC), 3));
+        assert_eq!(dune.percentage, Some(3.0 / 400.0));
+        assert!(view.slots[2].title.is_none() && view.slots[2].percentage.is_none());
+        assert_eq!(view.slots[2].page, view.page, "the current slot's summary matches the view");
     }
 
     #[test]

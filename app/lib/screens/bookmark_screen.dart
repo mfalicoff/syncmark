@@ -7,6 +7,7 @@ import '../ble/hardware_sync.dart';
 import '../src/rust/api/syncmark.dart';
 import 'book_picker_screen.dart';
 import 'device_screen.dart';
+import '../theme.dart';
 
 /// The bookmark: the paired SyncMark's pages, or the on-screen bookmark with the same
 /// Up / Down / slot controls as the hardware.
@@ -37,6 +38,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     onSynced: _hardwareSynced,
   );
   String? _shownHardwareError;
+  int? _remotePage;
 
   @override
   void initState() {
@@ -45,6 +47,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     _hardware.addListener(_hardwareChanged);
     // While the app is open, keep a connection pending to the paired bookmark.
     _hardware.start();
+    _refreshRemote();
   }
 
   @override
@@ -80,6 +83,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     if (!mounted) return;
     setState(() => _view = widget.app.view());
     _hardware.start();
+    _refreshRemote();
   }
 
   @override
@@ -117,7 +121,8 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
             'Link them under Settings > KOReader > unmatched books.',
           );
         } else {
-          _message('Synced ${r.statsSent} page times and ${r.progressSent} positions');
+          final turns = '${r.statsSent} ${r.statsSent == 1 ? 'page turn' : 'page turns'}';
+          _message(r.progressSent > 0 ? 'Synced $turns and your page' : 'Synced $turns');
         }
       }
     } catch (e) {
@@ -128,6 +133,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
           _syncing = false;
           _view = widget.app.view();
         });
+        _refreshRemote();
       }
     }
   }
@@ -147,7 +153,12 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
         builder: (_) => BookPickerScreen(app: widget.app, account: widget.account),
       ),
     );
-    if (picked != null) setState(() => _view = picked);
+    if (picked == null) return;
+    setState(() {
+      _view = picked;
+      _remotePage = null;
+    });
+    _refreshRemote();
   }
 
   Future<void> _editPage() async {
@@ -165,140 +176,539 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Widget _hardwareCard() {
-    final device = _view.device!;
-    final lastSync = device.lastSync;
-    final syncing = _hardware.phase == HardwarePhase.syncing;
-    final title = syncing
-        ? 'Syncing with the bookmark…'
-        : lastSync == null
-        ? 'Press Sync on the bookmark to get its pages'
-        : 'Pages from ${device.name} · synced ${ago(lastSync)}';
-    return Card(
-      child: ListTile(
-        key: const Key('hardware-source'),
-        leading: syncing
-            ? const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 3))
-            : const Icon(Icons.bookmark),
-        title: Text(title),
-        subtitle: Text('Battery ${batteryText(device.status?.batteryMv)} · tap to use the phone as bookmark'),
-        onTap: _openDevice,
+  /// Where BookOrbit has the current book, for the violet mark on the progress bar. Quiet: the
+  /// bookmark works offline, so a failure just hides the mark.
+  Future<void> _refreshRemote() async {
+    final document = _view.book?.document;
+    if (document == null) {
+      if (_remotePage != null) setState(() => _remotePage = null);
+      return;
+    }
+    try {
+      final page = await widget.app.remotePage(connection: widget.account.connection());
+      if (mounted && _view.book?.document == document) setState(() => _remotePage = page);
+    } catch (_) {
+      if (mounted) setState(() => _remotePage = null);
+    }
+  }
+
+  void _selectSlot(int slot) {
+    if (slot == _view.slot) return;
+    _apply(() => widget.app.selectSlot(slot: slot));
+    _remotePage = null;
+    _refreshRemote();
+  }
+
+  Widget _deviceChip() {
+    final device = _view.device;
+    final (label, dot) = device == null
+        ? ('Phone is the bookmark', Palette.lime)
+        : _view.hardwareSource
+        ? (device.name, _hardware.phase == HardwarePhase.syncing ? Palette.orange : Palette.violet)
+        : ('Phone is the bookmark', Palette.lime);
+    return Semantics(
+      button: true,
+      label: 'Bookmark device: $label',
+      child: Material(
+        color: Palette.surface,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          key: const Key('device'),
+          customBorder: const StadiumBorder(),
+          onTap: _openDevice,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 8),
+                Text(label, style: geist(13, weight: FontWeight.w500)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final book = _view.book;
-    final percent = _view.percentage;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('SyncMark'),
-        actions: [
-          IconButton(
-            key: const Key('device'),
-            tooltip: 'Bookmark device',
-            onPressed: _openDevice,
-            icon: Icon(_view.device == null ? Icons.bluetooth : Icons.bluetooth_connected),
+  Widget _slotTile(int i, SlotSummary s) {
+    final selected = i == _view.slot;
+    final percent = s.percentage;
+    final document = s.document;
+    return Expanded(
+      child: Padding(
+        padding: EdgeInsets.only(right: i < _view.slots.length - 1 ? 8 : 0),
+        child: Semantics(
+          selected: selected,
+          button: true,
+          label: 'Slot ${i + 1}: ${s.title ?? 'empty'}',
+          excludeSemantics: true,
+          child: Material(
+            color: selected ? Palette.surfaceHighest : Palette.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: selected ? const BorderSide(color: Palette.lime, width: 2) : BorderSide.none,
+            ),
+            child: InkWell(
+              key: Key('slot-$i'),
+              borderRadius: BorderRadius.circular(18),
+              onTap: () => _selectSlot(i),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      height: 34,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        color: document == null ? null : Palette.cover(document).withValues(alpha: selected ? 1 : 0.55),
+                        border: document == null ? Border.all(color: Palette.outline, width: 1.5) : null,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      percent == null ? 'Empty' : '${(percent * 100).round()}%',
+                      style: geist(11, weight: FontWeight.w600, color: selected ? Palette.text : Palette.faint),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          PopupMenuButton<String>(
-            onSelected: (v) => switch (v) {
-              'ebook' => _whereIsEbook(),
-              'clear' => _apply(widget.app.clearSlot),
-              'signout' => widget.onSignOut(),
-              _ => null,
-            },
-            itemBuilder: (_) => [
-              if (book != null) const PopupMenuItem(value: 'ebook', child: Text('Where is the ebook?')),
-              if (book != null) const PopupMenuItem(value: 'clear', child: Text('Remove book from slot')),
-              const PopupMenuItem(value: 'signout', child: Text('Sign out')),
-            ],
+        ),
+      ),
+    );
+  }
+
+  Widget _progress(SlotBook book) {
+    final percent = _view.percentage ?? 0;
+    final remote = _remotePage;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, c) {
+            final width = c.maxWidth;
+            return SizedBox(
+              height: 16,
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  Container(
+                    height: 6,
+                    decoration: BoxDecoration(color: Palette.surfaceHigh, borderRadius: BorderRadius.circular(3)),
+                  ),
+                  Container(
+                    width: width * percent.clamp(0, 1),
+                    height: 6,
+                    decoration: BoxDecoration(color: Palette.lime, borderRadius: BorderRadius.circular(3)),
+                  ),
+                  if (remote != null)
+                    Positioned(
+                      left: (width * (remote / book.totalPages).clamp(0, 1) - 2).clamp(0, width - 4),
+                      child: Container(
+                        width: 4,
+                        height: 16,
+                        decoration: BoxDecoration(color: Palette.violet, borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Text(
+              '${(percent * 100).round()}% read',
+              style: geist(13, weight: FontWeight.w500, color: Palette.lime),
+            ),
+            const Spacer(),
+            if (remote != null)
+              Text(
+                'Ebook ≈ page $remote',
+                key: const Key('remote-page'),
+                style: geist(13, weight: FontWeight.w500, color: Palette.violetText),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _stat(String value, String label, {Key? key}) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(color: Palette.surface, borderRadius: BorderRadius.circular(20)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            key: key,
+            style: geist(
+              22,
+              weight: FontWeight.w600,
+              spacing: -0.4,
+            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
+          const SizedBox(height: 2),
+          Text(label, style: geist(12, color: Palette.muted)),
         ],
       ),
+    ),
+  );
+
+  Widget _hardwareCard() {
+    final device = _view.device!;
+    final lastSync = device.lastSync;
+    final syncing = _hardware.phase == HardwarePhase.syncing;
+    final title = syncing ? 'Syncing…' : device.name;
+    return Material(
+      color: Palette.surface,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        key: const Key('hardware-source'),
+        customBorder: const StadiumBorder(),
+        onTap: _openDevice,
+        child: SizedBox(
+          height: 72,
+          child: Row(
+            children: [
+              const SizedBox(width: 8),
+              Container(
+                width: 56,
+                height: 56,
+                decoration: const BoxDecoration(color: Palette.violetTint, shape: BoxShape.circle),
+                child: syncing
+                    ? const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: CircularProgressIndicator(strokeWidth: 3, color: Palette.violet),
+                      )
+                    : const Icon(Icons.bookmark_rounded, color: Palette.violet),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: geist(15, weight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${lastSync == null ? 'Press Sync on it' : 'Synced ${ago(lastSync)}'} · '
+                      'battery ${batteryText(device.status?.batteryMv)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: geist(12, color: Palette.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: Palette.faint),
+              const SizedBox(width: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _roundButton({
+    required Key key,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    Widget? badge,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Palette.surfaceHighest,
+        shape: const CircleBorder(),
+        child: InkWell(
+          key: key,
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 72,
+            height: 72,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(icon, size: 28, color: onPressed == null ? Palette.faint : Palette.text),
+                if (badge != null) Positioned(top: 8, right: 8, child: badge),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dock() {
+    final pending = _view.pendingStats + _view.pendingProgress;
+    final syncButton = _roundButton(
+      key: const Key('sync'),
+      tooltip: _syncing ? 'Syncing' : 'Sync with BookOrbit',
+      icon: Icons.sync_rounded,
+      onPressed: _syncing ? null : _sync,
+      badge: _syncing
+          ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
+          : _view.pendingStats == 0 && pending > 0
+          ? Container(
+              width: 12,
+              height: 12,
+              decoration: const BoxDecoration(color: Palette.orange, shape: BoxShape.circle),
+            )
+          : pending > 0
+          ? Container(
+              constraints: const BoxConstraints(minWidth: 22),
+              height: 22,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: Palette.orange, borderRadius: BorderRadius.circular(11)),
+              child: Text(
+                '${_view.pendingStats}',
+                style: geist(12, weight: FontWeight.w700, color: Palette.background),
+              ),
+            )
+          : null,
+    );
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: Palette.surface, borderRadius: BorderRadius.circular(44)),
+      child: _view.hardwareSource
+          ? Row(
+              children: [
+                Expanded(child: _hardwareCard()),
+                const SizedBox(width: 8),
+                syncButton,
+              ],
+            )
+          : Row(
+              children: [
+                _roundButton(
+                  key: const Key('down'),
+                  tooltip: 'Previous page',
+                  icon: Icons.remove_rounded,
+                  onPressed: () => _press(Button.down),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 72,
+                    child: FilledButton.icon(
+                      key: const Key('up'),
+                      onPressed: () => _press(Button.up),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(72)),
+                      icon: const Icon(Icons.add_rounded, size: 26),
+                      label: const Text('Next page'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                syncButton,
+              ],
+            ),
+    );
+  }
+
+  String get _syncLine {
+    if (_syncing) return 'Syncing with BookOrbit…';
+    final stats = _view.pendingStats;
+    final positions = _view.pendingProgress;
+    if (stats == 0 && positions == 0) return 'Up to date with BookOrbit';
+    final parts = [
+      if (stats > 0) '$stats ${stats == 1 ? 'page turn' : 'page turns'}',
+      if (positions > 0) stats > 0 ? 'the page you\'re on' : 'The page you\'re on',
+    ];
+    return '${parts.join(' and ')} to send';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final book = _view.book;
+    final minutes = (_view.pendingReadingSeconds / 60).round();
+    return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<int>(
-                segments: [for (var s = 0; s < 4; s++) ButtonSegment(value: s, label: Text('${s + 1}'))],
-                selected: {_view.slot},
-                onSelectionChanged: (s) => _apply(() => widget.app.selectSlot(slot: s.first)),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  title: Text(book?.title ?? 'No book in this slot'),
-                  subtitle: Text(
-                    book == null
-                        ? 'Choose a book from BookOrbit'
-                        : '${book.totalPages} pages${percent == null ? '' : ' · ${(percent * 100).round()}%'}',
+              Row(
+                children: [
+                  _deviceChip(),
+                  const Spacer(),
+                  PopupMenuButton<String>(
+                    tooltip: 'More',
+                    style: IconButton.styleFrom(backgroundColor: Palette.surface, minimumSize: const Size(44, 44)),
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    onSelected: (v) => switch (v) {
+                      'ebook' => _whereIsEbook(),
+                      'page' => _editPage(),
+                      'clear' => _apply(widget.app.clearSlot),
+                      'signout' => widget.onSignOut(),
+                      _ => null,
+                    },
+                    itemBuilder: (_) => [
+                      if (book != null) const PopupMenuItem(value: 'ebook', child: Text('Where is the ebook?')),
+                      if (book != null && !_view.hardwareSource)
+                        const PopupMenuItem(value: 'page', child: Text('Go to page…')),
+                      if (book != null) const PopupMenuItem(value: 'clear', child: Text('Remove book from slot')),
+                      const PopupMenuItem(value: 'signout', child: Text('Sign out')),
+                    ],
                   ),
-                  trailing: const Icon(Icons.swap_horiz),
-                  onTap: _pickBook,
-                ),
+                ],
               ),
-              Expanded(
-                child: Center(
-                  child: GestureDetector(
-                    onTap: _view.hardwareSource ? null : _editPage,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('page', style: theme.textTheme.titleMedium),
-                        Text('${_view.page}', key: const Key('page'), style: theme.textTheme.displayLarge),
-                      ],
+              const SizedBox(height: 20),
+              Row(children: [for (var i = 0; i < _view.slots.length; i++) _slotTile(i, _view.slots[i])]),
+              const SizedBox(height: 20),
+              if (book != null)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(book.title, style: Theme.of(context).textTheme.headlineMedium),
+                          const SizedBox(height: 4),
+                          Text('${book.totalPages} pages', style: geist(14, color: Palette.muted)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      tooltip: 'Change book',
+                      onPressed: _pickBook,
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                    ),
+                  ],
+                )
+              else
+                Material(
+                  color: Palette.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  child: InkWell(
+                    key: const Key('add-book'),
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: _pickBook,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: const BoxDecoration(color: Palette.lime, shape: BoxShape.circle),
+                            child: const Icon(Icons.add_rounded, color: Palette.background),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Add a book to slot ${_view.slot + 1}', style: geist(16, weight: FontWeight.w600)),
+                                const SizedBox(height: 2),
+                                Text('From your BookOrbit library', style: geist(13, color: Palette.muted)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (_view.hardwareSource)
-                _hardwareCard()
-              else
-                SizedBox(
-                  height: 120,
-                  child: Row(
+              // The page number shrinks to fit, and the stats give way first, on short screens.
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: FilledButton.tonal(
-                          key: const Key('down'),
-                          onPressed: () => _press(Button.down),
-                          child: const Icon(Icons.remove, size: 48),
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Semantics(
+                            button: !_view.hardwareSource,
+                            label: 'Page ${_view.page}${_view.hardwareSource ? '' : ', tap to jump to a page'}',
+                            excludeSemantics: true,
+                            child: GestureDetector(
+                              onTap: _view.hardwareSource ? null : _editPage,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Text(
+                                      '${_view.page}',
+                                      key: const Key('page'),
+                                      style: geist(
+                                        132,
+                                        weight: FontWeight.w600,
+                                        spacing: -7,
+                                        height: 1,
+                                        color: book == null ? Palette.surfaceHighest : Palette.text,
+                                      ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                                    ),
+                                    if (book != null) ...[
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        '/ ${book.totalPages}',
+                                        style: geist(18, weight: FontWeight.w500, color: Palette.faint),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        flex: 2,
-                        child: FilledButton(
-                          key: const Key('up'),
-                          onPressed: () => _press(Button.up),
-                          child: const Icon(Icons.add, size: 48),
+                      if (book != null) ...[const SizedBox(height: 18), _progress(book)],
+                      if (book != null && box.maxHeight >= 300) ...[
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            _stat(
+                              minutes == 0 && _view.pendingReadingSeconds > 0 ? '<1 min' : '$minutes min',
+                              'Reading to send',
+                              key: const Key('reading-to-send'),
+                            ),
+                            const SizedBox(width: 8),
+                            _stat('${(book.totalPages - _view.page).clamp(0, book.totalPages)}', 'Pages to go'),
+                          ],
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _hasPending
-                          ? '${_view.pendingStats} page times, ${_view.pendingProgress} positions waiting'
-                          : 'Everything synced',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: _syncing ? null : _sync,
-                    icon: const Icon(Icons.sync),
-                    label: Text(_syncing ? 'Syncing…' : 'Sync'),
-                  ),
-                ],
+              ),
+              const SizedBox(height: 16),
+              _dock(),
+              const SizedBox(height: 10),
+              Text(
+                _syncLine,
+                key: const Key('sync-status'),
+                textAlign: TextAlign.center,
+                style: geist(12, color: Palette.muted),
               ),
             ],
           ),
