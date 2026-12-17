@@ -9,7 +9,7 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      devShells = forAll (pkgs: {
+      devShells = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
         default = pkgs.mkShell {
           # Rust comes from rustup, pinned by rust-toolchain.toml: cargokit (used by
           # flutter_rust_bridge) installs the iOS/Android targets through rustup.
@@ -51,7 +51,48 @@
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
         };
-      });
+      }))
+      {
+        # Android SDK + NDK + emulator for building and testing the app on Linux:
+        # `nix develop .#android` (unfree; the SDK licences are accepted here). See app/README.md.
+        x86_64-linux.android =
+          let
+            pkgs = import nixpkgs {
+              system = "x86_64-linux";
+              config = {
+                allowUnfree = true;
+                android_sdk.accept_license = true;
+              };
+            };
+            # Must match the app: compileSdk 36, Flutter's ndkVersion, and what AGP / plugins ask for.
+            android = pkgs.androidenv.composeAndroidPackages {
+              platformVersions = [ "34" "35" "36" ];
+              buildToolsVersions = [ "35.0.0" "36.0.0" ];
+              includeNDK = true;
+              ndkVersions = [ "28.2.13676358" ];
+              includeCmake = false;
+              includeEmulator = true;
+              includeSystemImages = true;
+              systemImageTypes = [ "google_apis" ];
+              abiVersions = [ "x86_64" ];
+            };
+            sdk = "${android.androidsdk}/libexec/android-sdk";
+          in
+          pkgs.mkShell {
+            inputsFrom = [ self.devShells.x86_64-linux.default ];
+            packages = [ android.androidsdk pkgs.jdk17 ];
+            ANDROID_HOME = sdk;
+            ANDROID_SDK_ROOT = sdk;
+            ANDROID_NDK_HOME = "${sdk}/ndk/28.2.13676358";
+            JAVA_HOME = pkgs.jdk17.home;
+            # AGP fetches aapt2 from Maven as a generic Linux binary, which NixOS cannot run.
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/36.0.0/aapt2";
+            shellHook = self.devShells.x86_64-linux.default.shellHook + ''
+              export ANDROID_USER_HOME="''${ANDROID_USER_HOME:-$HOME/.android}"
+              export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+            '';
+          };
+      };
 
       formatter = forAll (pkgs: pkgs.nixfmt-rfc-style);
     };

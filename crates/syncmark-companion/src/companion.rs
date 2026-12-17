@@ -178,6 +178,20 @@ impl Companion {
         accepted
     }
 
+    /// The reader said which page they are on (typed it in, rather than turning pages): queue
+    /// it as progress for the slot's book. No reading time is recorded for the jump. Returns
+    /// whether progress was queued (not when the slot has no book or the page is unchanged).
+    pub fn page_entered(&mut self, slot: u8, page: u16) -> bool {
+        let slot_i = usize::from(slot);
+        let Some(book) = self.books.get(slot_i).and_then(Option::as_ref) else { return false };
+        if self.last_pages[slot_i] == Some(page) {
+            return false;
+        }
+        self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+        self.last_pages[slot_i] = Some(page);
+        true
+    }
+
     /// Where BookOrbit says the slot's book is, as an approximate print page.
     pub fn remote_page<B: ProgressSync>(&self, slot: u8, backend: &mut B) -> Result<Option<u16>, SyncError> {
         let Some(book) = self.book(slot) else { return Ok(None) };
@@ -262,6 +276,20 @@ mod tests {
         assert_eq!((a.ack, a.held, c.outbox.pending_stats()), (1, 1, 0));
         c.assign(0, Some(book(1)));
         assert_eq!(c.outbox.pending_stats(), 1);
+    }
+
+    #[test]
+    fn entered_page_is_queued_as_progress_without_reading_time() {
+        let mut c = Companion::default();
+        assert!(!c.page_entered(0, 50), "no book in the slot");
+        c.assign(0, Some(book(1)));
+        assert!(c.page_entered(0, 50));
+        assert!(!c.page_entered(0, 50), "unchanged page");
+        assert!(c.page_entered(0, 60));
+        let progress = c.outbox.pending_progress();
+        assert_eq!(progress.len(), 1, "a newer page replaces the older one");
+        assert_eq!((progress[0].page, progress[0].percentage), (60, 0.3));
+        assert_eq!(c.outbox.pending_stats(), 0);
     }
 
     #[test]

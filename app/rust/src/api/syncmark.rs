@@ -4,8 +4,9 @@
 //! Credentials stay in Dart (Keychain / Keystore) and are passed in per call as [`Connection`];
 //! only reading data is saved in the state file.
 
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,6 +16,8 @@ use syncmark_companion::virtual_bookmark::VirtualBookmarkState;
 use syncmark_companion::{Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, StoryMapping, SyncReceiver, VirtualBookmark};
 use syncmark_core::protocol::{self, Control};
 use syncmark_core::{Input, SLOTS};
+
+use crate::session::ReadingSession;
 
 /// How to reach BookOrbit with the KOReader sync login.
 pub struct Connection {
@@ -59,6 +62,21 @@ pub struct BookmarkView {
     pub hardware_source: bool,
     pub use_phone_as_bookmark: bool,
     pub device: Option<DeviceView>,
+    /// The reading session shown on the lock screen, while one is running (see
+    /// [`SyncMarkApp::start_session`]).
+    pub session: Option<SessionView>,
+}
+
+/// A running reading session (on-screen bookmark only). Times are Unix seconds.
+pub struct SessionView {
+    pub started_at: i64,
+    /// When the current page was turned to: the "time on this page" timer starts here.
+    pub page_started_at: i64,
+    /// The last page press.
+    pub last_activity: i64,
+    /// When the session ends by itself unless a page is pressed (the reading policy's max gap
+    /// after the last press).
+    pub ends_at: i64,
 }
 
 /// The paired SyncMark hardware.
@@ -229,6 +247,9 @@ struct Saved {
     /// With a device paired: take pages from the on-screen bookmark instead.
     #[serde(default)]
     use_phone_as_bookmark: bool,
+    /// The reading session shown on the lock screen; may have lapsed (see [`Saved::session_at`]).
+    #[serde(default)]
+    session: Option<ReadingSession>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -244,15 +265,53 @@ impl Saved {
     fn hardware_source(&self) -> bool {
         self.device.is_some() && !self.use_phone_as_bookmark
     }
+
+    /// Ends a session after this long without a page press: the reading policy's max gap.
+    fn idle_limit(&self) -> u32 {
+        self.companion.policy.max_seconds
+    }
+
+    /// The session running at `now`, if any.
+    fn session_at(&self, now: i64) -> Option<ReadingSession> {
+        self.session.filter(|s| !self.hardware_source() && s.is_active(now, self.idle_limit()))
+    }
+
+    /// A page press at `now`: keep the session going or start one.
+    fn touch_session(&mut self, now: i64) {
+        self.session = Some(ReadingSession::touch(self.session, now, self.idle_limit()));
+    }
 }
 
 /// The app's state: the virtual bookmark, slot books and the outbox, saved to one JSON file.
+///
+/// A handle to one instance per state file per process: Dart (through flutter_rust_bridge),
+/// a background Dart isolate and the native lock-screen code (through [`crate::native`]) all
+/// open the same path and share it, so there is never a second, diverging copy of the state.
 #[frb(opaque)]
 pub struct SyncMarkApp {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     path: PathBuf,
     state: Mutex<Saved>,
     /// Frames of the hardware sync in progress (not saved: a cut-off sync is simply resent).
     receiver: Mutex<SyncReceiver>,
+}
+
+/// The open instances by state file. Weak, so once every handle is gone the next open reads
+/// the file again (and recovers an interrupted sync).
+fn instances() -> &'static Mutex<HashMap<PathBuf, Weak<Inner>>> {
+    static INSTANCES: OnceLock<Mutex<HashMap<PathBuf, Weak<Inner>>>> = OnceLock::new();
+    INSTANCES.get_or_init(Default::default)
+}
+
+/// One key per file however the path is spelled (Dart and native code build it separately).
+fn instance_key(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => dir.canonicalize().map_or_else(|_| path.to_owned(), |dir| dir.join(name)),
+        _ => path.to_owned(),
+    }
 }
 
 fn control_bytes(control: Control) -> Vec<u8> {
@@ -277,8 +336,13 @@ impl SyncMarkApp {
         Self::open_at(path, now_unix())
     }
 
-    fn open_at(path: String, now: i64) -> Result<SyncMarkApp> {
+    pub(crate) fn open_at(path: String, now: i64) -> Result<SyncMarkApp> {
         let path = PathBuf::from(path);
+        let key = instance_key(&path);
+        let mut instances = instances().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(inner) = instances.get(&key).and_then(Weak::upgrade) {
+            return Ok(SyncMarkApp { inner });
+        }
         let mut saved = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).with_context(|| format!("reading {}", path.display()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved {
@@ -288,14 +352,17 @@ impl SyncMarkApp {
                 in_flight: None,
                 device: None,
                 use_phone_as_bookmark: false,
+                session: None,
             },
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
         if let Some(unsent) = saved.in_flight.take() {
             saved.companion.outbox.merge_unsent(unsent);
         }
-        let app = SyncMarkApp { path, state: Mutex::new(saved), receiver: Mutex::new(SyncReceiver::default()) };
+        let app = SyncMarkApp { inner: Arc::new(Inner { path, state: Mutex::new(saved), receiver: Mutex::new(SyncReceiver::default()) }) };
         app.save(&app.lock())?;
+        instances.retain(|_, inner| inner.strong_count() > 0);
+        instances.insert(key, Arc::downgrade(&app.inner));
         Ok(app)
     }
 
@@ -307,16 +374,21 @@ impl SyncMarkApp {
 
     #[frb(sync)]
     pub fn view(&self) -> BookmarkView {
-        view_of(&self.lock())
+        self.view_at(now_unix())
+    }
+
+    pub(crate) fn view_at(&self, now: i64) -> BookmarkView {
+        view_of(&self.lock(), now)
     }
 
     /// Press an on-screen bookmark button. Reading time is recorded locally; nothing is sent.
+    /// Up and Down also start or continue the reading session.
     #[frb(sync)]
     pub fn press(&self, button: Button) -> Result<BookmarkView> {
         self.press_at(button, now_unix())
     }
 
-    fn press_at(&self, button: Button, now: i64) -> Result<BookmarkView> {
+    pub(crate) fn press_at(&self, button: Button, now: i64) -> Result<BookmarkView> {
         let mut s = self.lock();
         if s.hardware_source() {
             bail!("the paired SyncMark is the page source; turn on \"Use phone as bookmark\" to use these buttons");
@@ -329,8 +401,45 @@ impl SyncMarkApp {
         let mut bookmark = VirtualBookmark::restore(s.bookmark);
         bookmark.press(input, now, &mut s.companion)?;
         s.bookmark = bookmark.state();
+        if !matches!(button, Button::NextSlot) {
+            s.touch_session(now);
+        }
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now))
+    }
+
+    /// Start a reading session ("Start reading"): the lock-screen controller appears, and the
+    /// current page is timed from now (time since the last press is not reading).
+    #[frb(sync)]
+    pub fn start_session(&self) -> Result<BookmarkView> {
+        self.start_session_at(now_unix())
+    }
+
+    pub(crate) fn start_session_at(&self, now: i64) -> Result<BookmarkView> {
+        let mut s = self.lock();
+        if s.hardware_source() {
+            bail!("the paired SyncMark is the page source; turn on \"Use phone as bookmark\" to read with the phone");
+        }
+        if s.session_at(now).is_none() {
+            self.resume_virtual(&mut s, now);
+            s.session = Some(ReadingSession::start(now));
+        }
+        self.save(&s)?;
+        Ok(view_of(&s, now))
+    }
+
+    /// End the reading session (the lock-screen controller goes away). Nothing recorded is lost.
+    #[frb(sync)]
+    pub fn end_session(&self) -> Result<BookmarkView> {
+        self.end_session_at(now_unix())
+    }
+
+    pub(crate) fn end_session_at(&self, now: i64) -> Result<BookmarkView> {
+        let mut s = self.lock();
+        if s.session.take().is_some() {
+            self.save(&s)?;
+        }
+        Ok(view_of(&s, now))
     }
 
     /// Show `slot` (0-3) on the bookmark.
@@ -346,7 +455,7 @@ impl SyncMarkApp {
                 s.bookmark.slot = slot;
                 s.bookmark.page_since_s = (now_unix() - s.bookmark.epoch_unix).max(0) as u32;
                 self.save(&s)?;
-                return Ok(view_of(&s));
+                return Ok(view_of(&s, now_unix()));
             }
         }
         let mut view = self.view();
@@ -356,20 +465,28 @@ impl SyncMarkApp {
         Ok(view)
     }
 
-    /// Set the current page directly, e.g. when starting a book part-way through. The jump is
-    /// not counted as reading.
+    /// Set the current page directly ("Go to page", typed in the app or on the lock screen).
+    /// The jump is not counted as reading time, but the page is queued as progress for the
+    /// slot's book, and it starts or continues the reading session.
     #[frb(sync)]
     pub fn set_page(&self, page: u16) -> Result<BookmarkView> {
+        self.set_page_at(page, now_unix())
+    }
+
+    pub(crate) fn set_page_at(&self, page: u16, now: i64) -> Result<BookmarkView> {
         let mut s = self.lock();
         if s.hardware_source() {
             bail!("the paired SyncMark is the page source; set the page on the bookmark");
         }
+        let page = page.clamp(1, syncmark_core::MAX_PAGE);
         let mut state = s.bookmark;
-        state.pages[usize::from(state.slot)] = page.clamp(1, syncmark_core::MAX_PAGE);
-        state.page_since_s = (now_unix() - state.epoch_unix).max(0) as u32;
+        state.pages[usize::from(state.slot)] = page;
+        state.page_since_s = (now - state.epoch_unix).max(0) as u32;
         s.bookmark = state;
+        s.companion.page_entered(state.slot, page);
+        s.touch_session(now);
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now))
     }
 
     /// Put a BookOrbit book in the current slot.
@@ -398,7 +515,7 @@ impl SyncMarkApp {
         let slot = s.bookmark.slot;
         s.companion.assign(slot, Some(book));
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now_unix()))
     }
 
     #[frb(sync)]
@@ -407,7 +524,7 @@ impl SyncMarkApp {
         let slot = s.bookmark.slot;
         s.companion.assign(slot, None);
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now_unix()))
     }
 
     /// Send queued reading time and progress to BookOrbit. Button presses keep working while
@@ -460,8 +577,10 @@ impl SyncMarkApp {
             s.device = Some(PairedDevice { id, name, status: None });
         }
         s.use_phone_as_bookmark = false;
+        // The hardware is the page source now: no lock-screen session.
+        s.session = None;
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now_unix()))
     }
 
     /// Forget the paired bookmark (the OS bond is removed by the Dart side). The on-screen
@@ -471,9 +590,9 @@ impl SyncMarkApp {
         let mut s = self.lock();
         s.device = None;
         s.use_phone_as_bookmark = false;
-        self.resume_virtual(&mut s);
+        self.resume_virtual(&mut s, now_unix());
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now_unix()))
     }
 
     /// Use the on-screen bookmark (`true`) or the paired hardware (`false`) as the page source.
@@ -482,16 +601,19 @@ impl SyncMarkApp {
         let mut s = self.lock();
         if enabled && !s.use_phone_as_bookmark {
             // Time spent with the hardware as source is not phone reading time.
-            self.resume_virtual(&mut s);
+            self.resume_virtual(&mut s, now_unix());
+        }
+        if !enabled && s.device.is_some() {
+            s.session = None;
         }
         s.use_phone_as_bookmark = enabled;
         self.save(&s)?;
-        Ok(view_of(&s))
+        Ok(view_of(&s, now_unix()))
     }
 
-    fn resume_virtual(&self, s: &mut Saved) {
+    fn resume_virtual(&self, s: &mut Saved, now: i64) {
         let mut bookmark = VirtualBookmark::restore(s.bookmark);
-        bookmark.resume(now_unix());
+        bookmark.resume(now);
         s.bookmark = bookmark.state();
     }
 
@@ -557,23 +679,29 @@ impl SyncMarkApp {
     }
 
     fn receiver(&self) -> std::sync::MutexGuard<'_, SyncReceiver> {
-        self.receiver.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner.receiver.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> Outbox {
+        self.lock().companion.outbox.clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Saved> {
         // A panic while holding the lock leaves consistent-enough data; keep going.
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn save(&self, saved: &Saved) -> Result<()> {
-        let tmp = self.path.with_extension("json.tmp");
+        let path = &self.inner.path;
+        let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec(saved)?).with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).with_context(|| format!("saving {}", self.path.display()))?;
+        std::fs::rename(&tmp, path).with_context(|| format!("saving {}", path.display()))?;
         Ok(())
     }
 }
 
-fn view_of(s: &Saved) -> BookmarkView {
+fn view_of(s: &Saved, now: i64) -> BookmarkView {
     let slot = s.bookmark.slot;
     let hardware_page = s.device.as_ref().and_then(|d| d.status.as_ref()).and_then(|st| st.pages.get(usize::from(slot)).copied());
     let page = match (s.hardware_source(), hardware_page) {
@@ -606,6 +734,12 @@ fn view_of(s: &Saved) -> BookmarkView {
             name: d.name.clone(),
             last_sync: d.status.as_ref().map(|st| st.synced_at),
             status: d.status.clone(),
+        }),
+        session: s.session_at(now).map(|session| SessionView {
+            started_at: session.started_at,
+            page_started_at: s.bookmark.epoch_unix + i64::from(s.bookmark.page_since_s),
+            last_activity: session.last_activity,
+            ends_at: session.ends_at(s.idle_limit()),
         }),
     }
 }
@@ -794,6 +928,54 @@ mod tests {
 
         let view = app.unpair_device().unwrap();
         assert!(view.device.is_none() && !view.hardware_source && !view.use_phone_as_bookmark);
+    }
+
+    #[test]
+    fn one_shared_instance_per_state_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, path) = temp_app(&dir);
+        let b = SyncMarkApp::open_at(path.clone(), T0).unwrap();
+        assert!(Arc::ptr_eq(&a.inner, &b.inner));
+        a.press_at(Button::Up, T0 + 60).unwrap();
+        assert_eq!(b.view_at(T0 + 61).page, 2, "a press through one handle is seen by the other");
+
+        let other = SyncMarkApp::open_at(dir.path().join("other.json").to_string_lossy().into_owned(), T0).unwrap();
+        assert!(!Arc::ptr_eq(&a.inner, &other.inner));
+
+        // Once every handle is gone, the next open reads the file again.
+        drop((a, b));
+        let c = SyncMarkApp::open_at(path, T0 + 100).unwrap();
+        assert_eq!(c.view_at(T0 + 100).page, 2);
+    }
+
+    #[test]
+    fn session_starts_on_a_press_or_start_and_lapses_after_the_max_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
+        assert!(app.view_at(T0).session.is_none());
+        assert!(app.press_at(Button::NextSlot, T0 + 1).unwrap().session.is_none(), "changing slot is not reading");
+        app.select_slot(0).unwrap();
+
+        let view = app.press_at(Button::Up, T0 + 60).unwrap();
+        let session = view.session.unwrap();
+        assert_eq!((session.started_at, session.page_started_at, session.ends_at), (T0 + 60, T0 + 60, T0 + 660));
+
+        let session = app.set_page_at(40, T0 + 300).unwrap().session.unwrap();
+        assert_eq!((session.started_at, session.last_activity, session.page_started_at), (T0 + 60, T0 + 300, T0 + 300));
+        assert!(app.view_at(T0 + 900).session.is_some());
+        assert!(app.view_at(T0 + 901).session.is_none(), "idle longer than the reading policy's max gap");
+
+        // "Start reading" begins a session and does not count the time away as reading.
+        let session = app.start_session_at(T0 + 5000).unwrap().session.unwrap();
+        assert_eq!((session.started_at, session.page_started_at), (T0 + 5000, T0 + 5000));
+        app.press_at(Button::Up, T0 + 5030).unwrap();
+        assert!(app.end_session_at(T0 + 5040).unwrap().session.is_none());
+
+        // The hardware as page source ends the session and refuses to start one.
+        app.press_at(Button::Up, T0 + 5100).unwrap();
+        assert!(app.pair_device("AA".into(), "SyncMark".into()).unwrap().session.is_none());
+        assert!(app.start_session_at(T0 + 5200).is_err());
     }
 
     #[test]
