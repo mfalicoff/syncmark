@@ -18,6 +18,24 @@
 		     background (CoreBluetooth wakes the app when the bookmark advertises). -->
 		<string>bluetooth-central</string>
 	</array>
+	<!-- Reading session on the Lock Screen / Dynamic Island (SyncMarkWidgets extension). -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- The Live Activity opens syncmark://page to type a page; LiveReadingPlugin handles it,
+	     so Flutter's own deep linking (which would push a "/page" route) is off. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.syncmark.syncmarkApp</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>syncmark</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
