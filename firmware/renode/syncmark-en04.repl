@@ -1,0 +1,17 @@
+// Seeed XIAO ePaper Display Board EN04 as SyncMark uses it: Renode's nRF52840 SoC plus the board's
+// three buttons KEY1-KEY3 (D1 P0.03, D2 P0.28, D4 P0.04), active low (pressed = 0 V; 10k
+// pull-ups on the board, the firmware enables the internal ones too). Same names as the DK's
+// buttons so the Robot tests drive both boards; there is no slot button.
+using "platforms/cpus/nrf52840.repl"
+
+button_up: Miscellaneous.Button @ gpio0 3
+    invert: true
+    -> gpio0@3
+
+button_down: Miscellaneous.Button @ gpio0 28
+    invert: true
+    -> gpio0@28
+
+button_sync: Miscellaneous.Button @ gpio0 4
+    invert: true
+    -> gpio0@4

@@ -8,9 +8,11 @@
 //!   rewritten when it changes, and at most one bond record (the paired phone's keys,
 //!   `persist::encode_bond`) under a second key. The header layout is unchanged by pairing.
 //!
-//! Both rotate through their pages, so every page is erased about equally often. On the DK the
+//! Both rotate through their pages, so every page is erased about equally often. On hardware the
 //! flash goes through `nrf-mpsl`'s `Flash`, which schedules each write and erase between radio
-//! events.
+//! events. Where the pages are depends on the board (`board::LAYOUT`): the top of flash on the
+//! DK, below the UF2 bootloader on the EN04. Every access goes through a `Partition` of exactly
+//! the queue or the map, so nothing outside them is ever written or erased.
 
 use embassy_embedded_hal::flash::partition::Partition;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -25,12 +27,15 @@ use sequential_storage::queue::{QueueConfig, QueueStorage};
 use syncmark_core::persist::{self, BondRecord, HEADER_LEN, LogDiff, StoredLog};
 use syncmark_core::{Bookmark, PageEvent, Saved};
 
-/// Must match `memory.x`.
-pub const QUEUE_START: u32 = 0x000D_C000;
-pub const QUEUE_SIZE: u32 = 128 * 1024;
-pub const MAP_START: u32 = QUEUE_START + QUEUE_SIZE;
-pub const MAP_SIZE: u32 = 16 * 1024;
-const PAGE_SIZE: u32 = 4096;
+use crate::board;
+
+/// The board's flash layout (`syncmark_core::layout`); `memory.x` is generated from the same
+/// constants, so the image can never grow into these pages.
+pub const QUEUE_START: u32 = board::LAYOUT.queue.start;
+pub const QUEUE_SIZE: u32 = board::LAYOUT.queue.len();
+pub const MAP_START: u32 = board::LAYOUT.map.start;
+pub const MAP_SIZE: u32 = board::LAYOUT.map.len();
+const PAGE_SIZE: u32 = syncmark_core::layout::PAGE;
 const QUEUE_PAGES: usize = (QUEUE_SIZE / PAGE_SIZE) as usize;
 const HEADER_KEY: u8 = 1;
 const BOND_KEY: u8 = 2;

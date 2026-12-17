@@ -1,17 +1,15 @@
-//! Renode build: text logs on UARTE0, a loopback "phone" and a flash model.
+//! Renode build: a loopback "phone", a flash model and polled pins (text logs on UARTE0, see
+//! `textlog`).
 //!
 //! Renode's nRF52840 model has no SAADC or NVMC and only an initial BLE radio model, so this build
 //! leaves the SoftDevice Controller out. The rest (buttons, state machine, flash layout and
-//! diffing, display driver, refresh policy, sync session) is the same code as on the DK.
+//! diffing, display driver, refresh policy, sync session, board pin map) is the same code as on
+//! the hardware, for either board.
 
-use core::cell::RefCell;
 use core::fmt::Write;
 
 use embassy_futures::select::{Either, select};
-use embassy_nrf::uarte::UarteTx;
-use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_time::{Instant, Timer};
+use embassy_time::Timer;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use syncmark_core::protocol::{self, Control, MAX_FRAME};
 use syncmark_display::{Link, Pairing};
@@ -171,38 +169,9 @@ impl embedded_hal_async::spi::SpiBus<u8> for NullSpi {
 }
 
 /// Wait until some button's level differs from `pressed` (sim stand-in for pin wakeups).
-pub async fn wait_for_button_change(pins: &[embassy_nrf::gpio::Input<'static>; 4], pressed: &[bool; 4]) {
+pub async fn wait_for_button_change<const N: usize>(pins: &[embassy_nrf::gpio::Input<'static>; N], pressed: &[bool; N]) {
     while pins.iter().zip(pressed).all(|(pin, &down)| pin.is_low() == down) {
         Timer::after_millis(POLL_MS).await;
-    }
-}
-
-static UART: Mutex<CriticalSectionRawMutex, RefCell<Option<UarteTx<'static>>>> = Mutex::new(RefCell::new(None));
-
-pub fn init_log(uart: UarteTx<'static>) {
-    UART.lock(|u| *u.borrow_mut() = Some(uart));
-}
-
-/// One log line: `[seconds.millis] LEVEL message`.
-pub fn log(level: &str, args: core::fmt::Arguments<'_>) {
-    // Room for a full sync frame as hex (see log_frame) plus the prefix.
-    let mut line: heapless::String<{ 2 * protocol::MAX_FRAME + 64 }> = heapless::String::new();
-    let ms = Instant::now().as_millis();
-    let _ = write!(line, "[{:>4}.{:03}] {} ", ms / 1000, ms % 1000, level);
-    let _ = line.write_fmt(args);
-    let _ = line.push_str("\r\n");
-    UART.lock(|u| {
-        if let Some(uart) = u.borrow_mut().as_mut() {
-            let _ = uart.blocking_write(line.as_bytes());
-        }
-    });
-}
-
-#[panic_handler]
-fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    log("PANIC", format_args!("{}", info));
-    loop {
-        cortex_m::asm::wfe();
     }
 }
 

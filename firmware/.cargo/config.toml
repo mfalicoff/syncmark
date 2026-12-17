@@ -1,13 +1,22 @@
 [target.'cfg(all(target_arch = "arm", target_os = "none"))']
-# Flash and run over the DK's on-board J-Link (USB): `cargo run --release`.
+# Flash and run over the DK's on-board J-Link (USB): `cargo run --release`. Not for the EN04
+# (no probe): build a UF2 with tools/en04-uf2.sh instead.
 runner = "probe-rs run --chip nRF52840_xxAA"
 
 [build]
 target = "thumbv7em-none-eabihf" # nRF52840: Cortex-M4F
 
 [alias]
-# The Renode build (no radio, UART logs), in its own target dir so it never replaces the DK build.
-build-sim = "build --release --no-default-features --features sim --target-dir target/sim"
+# Each build has its own target dir, so they never replace one another.
+# Seeed XIAO ePaper Display Board EN04: BLE, logs over USB serial, linked behind the UF2
+# bootloader. tools/en04-uf2.sh turns it into target/en04/syncmark-en04.uf2.
+build-en04 = "build --release --no-default-features --features board-en04,ble,usb --target-dir target/en04"
+clippy-en04 = "clippy --release --no-default-features --features board-en04,ble,usb --target-dir target/en04"
+# The Renode builds (no radio, UART logs): DK pin map, and EN04 pin map + flash layout.
+build-sim = "build --release --no-default-features --features board-dk,sim --target-dir target/sim"
+build-sim-en04 = "build --release --no-default-features --features board-en04,sim --target-dir target/sim-en04"
+clippy-sim = "clippy --release --no-default-features --features board-dk,sim --target-dir target/sim"
+clippy-sim-en04 = "clippy --release --no-default-features --features board-en04,sim --target-dir target/sim-en04"
 
 [env]
 DEFMT_LOG = "info"
