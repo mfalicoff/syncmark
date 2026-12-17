@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate small, deterministic EPUB 3 test books.
-#   make_epub.sh OUT.epub            # "SyncMark Test Book": 30 equal chapters
+#   make_epub.sh OUT.epub            # "SyncMark Test Book": 30 equal chapters and a cover
 #   make_epub.sh OUT.epub lopsided   # "SyncMark Lopsided Edition": a long foreword, 20 chapters,
 #                                    # then long notes and an appendix (for story mapping tests)
 set -euo pipefail
@@ -34,6 +34,31 @@ cat > META-INF/container.xml <<'XML'
 XML
 
 manifest=""; spine=""; nav=""
+
+# The even book has a cover (a small lime gradient PNG, fixed bytes) so BookOrbit serves a
+# thumbnail; the lopsided one has none.
+cover_meta=""
+if [ "$kind" != lopsided ]; then
+  base64 -d > OEBPS/cover.png <<'PNG'
+iVBORw0KGgoAAAANSUhEUgAAAHgAAAC0CAMAAABokBgvAAACHFBMVEXG9DLF8zLE8jLD8THD8DHC7zHB7jHA7TG/7DG+6zC96jC8
+6TC86DC75jC65S+55C+44y+34i+24S+24C+13y603i6z3S6y3C6x2y6w2i6v2S2v2C2u1y2t1i2s1S2r1Cyq0yyp0iyp0Syo0Cyn
+zyymziulzSukyyujyiuiySuiyCqhxyqgxiqfxSqexCqdwyqcwimcwSmbwCmavymZvimYvSmXvCiWuyiWuiiVuSiUuCiTtyeStieR
+tSeQtCePsyePsSeOsCaNryaMriaLrSaKrCaJqyWJqiWIqSWHqCWGpyWFpiWEpSSDpCSCoySCoiSBoSSAoCR/nyN+niN9nSN8nCN8
+myN7miJ6mSJ5mCJ4liJ3lSJ2lCJ1kyF1kiF0kSFzkCFyjyFxjiBwjSBvjCBviyBuiiBtiSBsiB9rhx9qhh9phR9ohB9ogx9ngh5m
+gR5lgB5kfx5jfh5ifR1iex1heh1geR1feB1edx1ddhxcdRxbdBxbcxxachxZcRtYcBtXbxtWbhtVbRtVbBtUaxpTahpSaRpRaBpQ
+ZxpPZhpPZRlOZBlNYxlMYRlLYBlKXxhJXhhIXRhIXBhHWxhGWhhFWRdEWBdDVxdCVhdCVRdBVBZAUxY/UhY+URY9UBY8TxY7ThU7
+TRU6TBU5SxU4ShU3SRU2SBQ1RhQ1RRQ0RBQzQxQyQhMxQRMwQBMvPxMuPhMuPRMtPBIsOxIrOhK6v763AAABwElEQVR42sXBh0II
+AAAA0UsZpakoGSUtWYWMZFSKop1sIZVkFlmRSiIklBWhZEXWD/YZ9x5YAiTMkBAoIUjCTAmzJMyWMEdCsIQQCXMlhEoIkxAuIUJC
+pIQoCfMkREuIkTBfwgIJsRLiJCyUEC9hkYTFEpZIWCohQUKihGUSkiQsl5AsIUVCqoQ0CekSVkjIkLBSwioJqyWskbBWQqaELAnr
+JKyXsEFCtoSNEjZJ2Cxhi4QcCVsl5ErYJmG7hB0SdkrIk5AvoUDCLgmFEook7JawR0KxhBIJeyXsk1AqoUxCuYQKCZUSqiRUS6iR
+sF9CrYQDEg5KOCThsIQjEo5KOCbhuIQ6CScknJRwSkK9hNMSGiQ0SmiScEZCs4SzEloknJNwXsIFCRclXJJwWUKrhDYJVyRcldAu
+4ZqE6xJuSLgp4ZaEDgm3JdyR0CnhroQuCd0SeiTck9Ar4b6EPgkPJDyU0C/hkYTHEp5IGJDwVMKghGcSnkt4IWFIwrCElxJeSXgt
+4Y2EtxJGJLyT8F7CqIQPEj5K+CRhTMK4hM8SJiR8kfBVwjcJ3yX8kDAp4aeEXxKmJPyW8EfCXwn/JPyXTAPvQYFE3gn6ywAAAABJ
+RU5ErkJggg==
+PNG
+  manifest+='<item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>'
+  cover_meta='<meta name="cover" content="cover-image"/>'
+fi
 for section in "${sections[@]}"; do
   IFS='|' read -r id heading paragraphs <<<"$section"
   {
@@ -64,6 +89,7 @@ cat > OEBPS/content.opf <<XML
     <dc:identifier id="uid">$uid</dc:identifier>
     <dc:title>$title</dc:title>
     <dc:creator>SyncMark</dc:creator>
+    $cover_meta
     <dc:language>en</dc:language>
     <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
   </metadata>

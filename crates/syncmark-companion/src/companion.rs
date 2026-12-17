@@ -26,6 +26,14 @@ pub enum ReceiveError {
     TooManyEvents,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum UpdateBookError {
+    #[error("there is no book in this slot")]
+    NoBook,
+    #[error("that is a different book; assign it instead")]
+    OtherDocument,
+}
+
 /// Collects frames (e.g. BLE notifications) until a sync is complete.
 #[derive(Default)]
 pub struct SyncReceiver {
@@ -122,6 +130,26 @@ impl Companion {
             };
             self.outbox.queue_stat(&book.document, stat);
         }
+    }
+
+    /// Change the settings (page count, story mapping, checkpoints, ...) of the book already in
+    /// `slot`. Unlike [`Companion::assign`], reading time held or queued for it and the page last
+    /// sent are kept. When the reader's `current_page` is known, its position under the new
+    /// mapping is queued as progress straight away, so BookOrbit's position is corrected without
+    /// waiting for a page turn.
+    pub fn update_book(&mut self, slot: u8, book: Book, current_page: Option<u16>) -> Result<(), UpdateBookError> {
+        let slot_i = usize::from(slot);
+        let existing = self.books.get_mut(slot_i).and_then(Option::as_mut).ok_or(UpdateBookError::NoBook)?;
+        if existing.document != book.document {
+            return Err(UpdateBookError::OtherDocument);
+        }
+        *existing = book;
+        if let Some(page) = current_page {
+            let book = self.books[slot_i].as_ref().expect("checked above");
+            self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+            self.last_pages[slot_i] = Some(page);
+        }
+        Ok(())
     }
 
     /// Queue a completed sync. `now_unix` is the phone's clock when the status frame arrived.
@@ -290,6 +318,45 @@ mod tests {
         assert_eq!(progress.len(), 1, "a newer page replaces the older one");
         assert_eq!((progress[0].page, progress[0].percentage), (60, 0.3));
         assert_eq!(c.outbox.pending_stats(), 0);
+    }
+
+    #[test]
+    fn update_book_keeps_history_and_queues_the_corrected_position() {
+        use crate::book::{Anchor, StoryMapping};
+
+        let mut c = Companion::default();
+        assert_eq!(c.update_book(0, book(1), Some(1)), Err(UpdateBookError::NoBook));
+        // Reading time held before the book was assigned, then queued against it.
+        c.accept(&sync([5, 1, 1, 1], 100, vec![ev(0, 4, 0, 60)]), NOW);
+        c.assign(0, Some(book(1)));
+        c.accept(&sync([60, 1, 1, 1], 1000, vec![ev(0, 59, 900, 100)]), NOW + 2000);
+        // Reading time for slot 1, which has no book yet, stays held.
+        c.accept(&sync([60, 9, 1, 1], 1100, vec![ev(1, 8, 1000, 50)]), NOW + 3000);
+        assert_eq!(c.outbox.pending_stats(), 2);
+        assert_eq!(c.outbox.pending_progress()[0].percentage, 60.0 / 200.0);
+
+        let fixed = book(1)
+            .with_story(StoryMapping { paper_first: 11, paper_last: 190, ebook_start: 0.1, ebook_end: 0.9 })
+            .unwrap()
+            .with_anchors(vec![Anchor { paper_page: 60, ebook: 0.5 }])
+            .unwrap();
+        assert_eq!(c.update_book(0, book(2), Some(60)), Err(UpdateBookError::OtherDocument));
+        c.update_book(0, fixed.clone(), Some(60)).unwrap();
+        assert_eq!(c.book(0), Some(&fixed));
+        assert_eq!(c.outbox.pending_stats(), 2, "reading time kept");
+        let progress = c.outbox.pending_progress();
+        assert_eq!((progress.len(), progress[0].page, progress[0].percentage), (1, 60, 0.5), "the corrected position replaces the old");
+        assert!(!c.page_entered(0, 60), "the page sent is remembered");
+
+        // Slot 1's held reading time is still queued when a book arrives there.
+        c.assign(1, Some(book(3)));
+        assert_eq!(c.outbox.pending_stats(), 3);
+
+        // Unknown page (a paired bookmark that never synced): nothing is queued.
+        let mut c2 = Companion::default();
+        c2.assign(0, Some(book(1)));
+        c2.update_book(0, fixed, None).unwrap();
+        assert!(c2.outbox.pending_progress().is_empty());
     }
 
     #[test]

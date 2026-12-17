@@ -9,6 +9,7 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -117,6 +118,7 @@ object LiveReading {
             .addAction(action(context, "−", ACTION_DOWN, 1))
             .addAction(action(context, "+", ACTION_UP, 2))
             .addAction(pageAction(context))
+        live.coverPath?.let { BitmapFactory.decodeFile(it) }?.let { builder.setLargeIcon(it) }
         // Gone when the session lapses (the reading policy's max gap without a press).
         live.endsAt?.let { builder.setTimeoutAfter(((it - now).coerceAtLeast(1)) * 1000) }
 

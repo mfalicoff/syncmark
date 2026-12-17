@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -522897947;
+  int get rustContentHash => 549231819;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,6 +81,12 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  BookmarkView crateApiSyncmarkSyncMarkAppAddCheckpoint({
+    required SyncMarkApp that,
+    required int paperPage,
+    required double ebook,
+  });
+
   BookmarkView crateApiSyncmarkSyncMarkAppAssignBook({
     required SyncMarkApp that,
     required String document,
@@ -88,14 +94,25 @@ abstract class RustLibApi extends BaseApi {
     required int totalPages,
     required int pageOffset,
     StorySetup? story,
+    String? downloadUrl,
+    PlatformInt64? bookId,
   });
 
   void crateApiSyncmarkSyncMarkAppBeginHardwareSync({
     required SyncMarkApp that,
   });
 
+  BookSettings? crateApiSyncmarkSyncMarkAppBookSettings({
+    required SyncMarkApp that,
+  });
+
   BookmarkView crateApiSyncmarkSyncMarkAppClearSlot({
     required SyncMarkApp that,
+  });
+
+  String? crateApiSyncmarkSyncMarkAppCoverPath({
+    required SyncMarkApp that,
+    required PlatformInt64 bookId,
   });
 
   String crateApiSyncmarkSyncMarkAppDeviceId({required SyncMarkApp that});
@@ -117,14 +134,31 @@ abstract class RustLibApi extends BaseApi {
     required Button button,
   });
 
+  void crateApiSyncmarkSyncMarkAppPruneCovers({
+    required SyncMarkApp that,
+    required Int64List libraryIds,
+  });
+
   FrameOutcome crateApiSyncmarkSyncMarkAppReceiveFrame({
     required SyncMarkApp that,
     required List<int> frame,
   });
 
+  Future<String?> crateApiSyncmarkSyncMarkAppRefreshCover({
+    required SyncMarkApp that,
+    required Connection connection,
+    required PlatformInt64 bookId,
+    required int maxAgeSeconds,
+  });
+
   Future<int?> crateApiSyncmarkSyncMarkAppRemotePage({
     required SyncMarkApp that,
     required Connection connection,
+  });
+
+  BookmarkView crateApiSyncmarkSyncMarkAppRemoveCheckpoint({
+    required SyncMarkApp that,
+    required int paperPage,
   });
 
   BookmarkView crateApiSyncmarkSyncMarkAppSelectSlot({
@@ -155,6 +189,16 @@ abstract class RustLibApi extends BaseApi {
     required SyncMarkApp that,
   });
 
+  BookmarkView crateApiSyncmarkSyncMarkAppUpdateBookSettings({
+    required SyncMarkApp that,
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    String? downloadUrl,
+    PlatformInt64? bookId,
+  });
+
   BookmarkView crateApiSyncmarkSyncMarkAppView({required SyncMarkApp that});
 
   Future<void> crateApiSyncmarkCheckConnection({
@@ -178,6 +222,14 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiSyncmarkInitApp();
 
+  double crateApiSyncmarkPreviewPercentage({
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    required int page,
+  });
+
   Uint8List crateApiSyncmarkSyncFailedControl();
 
   RustArcIncrementStrongCountFnType
@@ -198,6 +250,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  BookmarkView crateApiSyncmarkSyncMarkAppAddCheckpoint({
+    required SyncMarkApp that,
+    required int paperPage,
+    required double ebook,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_u_16(paperPage, serializer);
+          sse_encode_f_64(ebook, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bookmark_view,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppAddCheckpointConstMeta,
+        argValues: [that, paperPage, ebook],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppAddCheckpointConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_add_checkpoint",
+        argNames: ["that", "paperPage", "ebook"],
+      );
+
+  @override
   BookmarkView crateApiSyncmarkSyncMarkAppAssignBook({
     required SyncMarkApp that,
     required String document,
@@ -205,6 +292,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int totalPages,
     required int pageOffset,
     StorySetup? story,
+    String? downloadUrl,
+    PlatformInt64? bookId,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -219,14 +308,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_16(totalPages, serializer);
           sse_encode_i_16(pageOffset, serializer);
           sse_encode_opt_box_autoadd_story_setup(story, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          sse_encode_opt_String(downloadUrl, serializer);
+          sse_encode_opt_box_autoadd_i_64(bookId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiSyncmarkSyncMarkAppAssignBookConstMeta,
-        argValues: [that, document, title, totalPages, pageOffset, story],
+        argValues: [
+          that,
+          document,
+          title,
+          totalPages,
+          pageOffset,
+          story,
+          downloadUrl,
+          bookId,
+        ],
         apiImpl: this,
       ),
     );
@@ -242,6 +342,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "totalPages",
           "pageOffset",
           "story",
+          "downloadUrl",
+          "bookId",
         ],
       );
 
@@ -257,7 +359,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -277,6 +379,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  BookSettings? crateApiSyncmarkSyncMarkAppBookSettings({
+    required SyncMarkApp that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_book_settings,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppBookSettingsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppBookSettingsConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_book_settings",
+        argNames: ["that"],
+      );
+
+  @override
   BookmarkView crateApiSyncmarkSyncMarkAppClearSlot({
     required SyncMarkApp that,
   }) {
@@ -288,7 +421,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -308,6 +441,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  String? crateApiSyncmarkSyncMarkAppCoverPath({
+    required SyncMarkApp that,
+    required PlatformInt64 bookId,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(bookId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppCoverPathConstMeta,
+        argValues: [that, bookId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppCoverPathConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_cover_path",
+        argNames: ["that", "bookId"],
+      );
+
+  @override
   String crateApiSyncmarkSyncMarkAppDeviceId({required SyncMarkApp that}) {
     return handler.executeSync(
       SyncTask(
@@ -317,7 +483,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -348,7 +514,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -374,7 +540,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(path, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -407,7 +573,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(id, serializer);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -440,7 +606,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_button(button, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -460,6 +626,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  void crateApiSyncmarkSyncMarkAppPruneCovers({
+    required SyncMarkApp that,
+    required Int64List libraryIds,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_i_64_strict(libraryIds, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppPruneCoversConstMeta,
+        argValues: [that, libraryIds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppPruneCoversConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_prune_covers",
+        argNames: ["that", "libraryIds"],
+      );
+
+  @override
   FrameOutcome crateApiSyncmarkSyncMarkAppReceiveFrame({
     required SyncMarkApp that,
     required List<int> frame,
@@ -473,7 +672,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_list_prim_u_8_loose(frame, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_frame_outcome,
@@ -493,6 +692,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String?> crateApiSyncmarkSyncMarkAppRefreshCover({
+    required SyncMarkApp that,
+    required Connection connection,
+    required PlatformInt64 bookId,
+    required int maxAgeSeconds,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_connection(connection, serializer);
+          sse_encode_i_64(bookId, serializer);
+          sse_encode_u_32(maxAgeSeconds, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppRefreshCoverConstMeta,
+        argValues: [that, connection, bookId, maxAgeSeconds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppRefreshCoverConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_refresh_cover",
+        argNames: ["that", "connection", "bookId", "maxAgeSeconds"],
+      );
+
+  @override
   Future<int?> crateApiSyncmarkSyncMarkAppRemotePage({
     required SyncMarkApp that,
     required Connection connection,
@@ -509,7 +750,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 15,
             port: port_,
           );
         },
@@ -531,6 +772,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  BookmarkView crateApiSyncmarkSyncMarkAppRemoveCheckpoint({
+    required SyncMarkApp that,
+    required int paperPage,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_u_16(paperPage, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bookmark_view,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppRemoveCheckpointConstMeta,
+        argValues: [that, paperPage],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppRemoveCheckpointConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_remove_checkpoint",
+        argNames: ["that", "paperPage"],
+      );
+
+  @override
   BookmarkView crateApiSyncmarkSyncMarkAppSelectSlot({
     required SyncMarkApp that,
     required int slot,
@@ -544,7 +818,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_u_8(slot, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -577,7 +851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_u_16(page, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -610,7 +884,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -642,7 +916,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -678,7 +952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 21,
             port: port_,
           );
         },
@@ -711,7 +985,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -731,6 +1005,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  BookmarkView crateApiSyncmarkSyncMarkAppUpdateBookSettings({
+    required SyncMarkApp that,
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    String? downloadUrl,
+    PlatformInt64? bookId,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+            that,
+            serializer,
+          );
+          sse_encode_u_16(totalPages, serializer);
+          sse_encode_i_16(pageOffset, serializer);
+          sse_encode_opt_box_autoadd_story_setup(story, serializer);
+          sse_encode_list_checkpoint(checkpoints, serializer);
+          sse_encode_opt_String(downloadUrl, serializer);
+          sse_encode_opt_box_autoadd_i_64(bookId, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bookmark_view,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkSyncMarkAppUpdateBookSettingsConstMeta,
+        argValues: [
+          that,
+          totalPages,
+          pageOffset,
+          story,
+          checkpoints,
+          downloadUrl,
+          bookId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkSyncMarkAppUpdateBookSettingsConstMeta =>
+      const TaskConstMeta(
+        debugName: "SyncMarkApp_update_book_settings",
+        argNames: [
+          "that",
+          "totalPages",
+          "pageOffset",
+          "story",
+          "checkpoints",
+          "downloadUrl",
+          "bookId",
+        ],
+      );
+
+  @override
   BookmarkView crateApiSyncmarkSyncMarkAppView({required SyncMarkApp that}) {
     return handler.executeSync(
       SyncTask(
@@ -740,7 +1073,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bookmark_view,
@@ -770,7 +1103,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 25,
             port: port_,
           );
         },
@@ -798,7 +1131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(password, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -830,7 +1163,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 27,
             port: port_,
           );
         },
@@ -867,7 +1200,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 28,
             port: port_,
           );
         },
@@ -897,7 +1230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 29,
             port: port_,
           );
         },
@@ -916,12 +1249,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
+  double crateApiSyncmarkPreviewPercentage({
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    required int page,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_16(totalPages, serializer);
+          sse_encode_i_16(pageOffset, serializer);
+          sse_encode_opt_box_autoadd_story_setup(story, serializer);
+          sse_encode_list_checkpoint(checkpoints, serializer);
+          sse_encode_u_16(page, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSyncmarkPreviewPercentageConstMeta,
+        argValues: [totalPages, pageOffset, story, checkpoints, page],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSyncmarkPreviewPercentageConstMeta =>
+      const TaskConstMeta(
+        debugName: "preview_percentage",
+        argNames: ["totalPages", "pageOffset", "story", "checkpoints", "page"],
+      );
+
+  @override
   Uint8List crateApiSyncmarkSyncFailedControl() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_prim_u_8_strict,
@@ -985,6 +1354,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BookSettings dco_decode_book_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return BookSettings(
+      document: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      totalPages: dco_decode_u_16(arr[2]),
+      pageOffset: dco_decode_i_16(arr[3]),
+      story: dco_decode_opt_box_autoadd_story_setup(arr[4]),
+      checkpoints: dco_decode_list_checkpoint(arr[5]),
+      downloadUrl: dco_decode_opt_String(arr[6]),
+      bookId: dco_decode_opt_box_autoadd_i_64(arr[7]),
+    );
+  }
+
+  @protected
   BookmarkView dco_decode_bookmark_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1011,6 +1398,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  BookSettings dco_decode_box_autoadd_book_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_book_settings(raw);
   }
 
   @protected
@@ -1085,14 +1478,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CatalogEntry dco_decode_catalog_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return CatalogEntry(
-      title: dco_decode_String(arr[0]),
-      authors: dco_decode_list_String(arr[1]),
-      formats: dco_decode_list_String(arr[2]),
-      document: dco_decode_opt_String(arr[3]),
-      downloadUrl: dco_decode_opt_String(arr[4]),
+      id: dco_decode_i_64(arr[0]),
+      title: dco_decode_String(arr[1]),
+      authors: dco_decode_list_String(arr[2]),
+      formats: dco_decode_list_String(arr[3]),
+      document: dco_decode_opt_String(arr[4]),
+      downloadUrl: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -1105,6 +1499,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return CatalogResult(
       items: dco_decode_list_catalog_entry(arr[0]),
       nextCursor: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  Checkpoint dco_decode_checkpoint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Checkpoint(
+      paperPage: dco_decode_u_16(arr[0]),
+      ebook: dco_decode_f_64(arr[1]),
     );
   }
 
@@ -1232,9 +1638,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Checkpoint> dco_decode_list_checkpoint(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_checkpoint).toList();
+  }
+
+  @protected
   List<OutlineItem> dco_decode_list_outline_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_outline_item).toList();
+  }
+
+  @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeInt64List(raw);
   }
 
   @protected
@@ -1265,6 +1683,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  BookSettings? dco_decode_opt_box_autoadd_book_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_book_settings(raw);
   }
 
   @protected
@@ -1363,8 +1787,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SlotBook dco_decode_slot_book(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return SlotBook(
       title: dco_decode_String(arr[0]),
       document: dco_decode_String(arr[1]),
@@ -1372,6 +1796,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pageOffset: dco_decode_i_16(arr[3]),
       storyFirstPage: dco_decode_opt_box_autoadd_u_16(arr[4]),
       storyLastPage: dco_decode_opt_box_autoadd_u_16(arr[5]),
+      checkpoints: dco_decode_u_32(arr[6]),
+      bookId: dco_decode_opt_box_autoadd_i_64(arr[7]),
     );
   }
 
@@ -1379,13 +1805,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SlotSummary dco_decode_slot_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SlotSummary(
       title: dco_decode_opt_String(arr[0]),
       document: dco_decode_opt_String(arr[1]),
-      page: dco_decode_u_16(arr[2]),
-      percentage: dco_decode_opt_box_autoadd_f_64(arr[3]),
+      bookId: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      page: dco_decode_u_16(arr[3]),
+      percentage: dco_decode_opt_box_autoadd_f_64(arr[4]),
     );
   }
 
@@ -1499,6 +1926,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BookSettings sse_decode_book_settings(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_document = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_totalPages = sse_decode_u_16(deserializer);
+    var var_pageOffset = sse_decode_i_16(deserializer);
+    var var_story = sse_decode_opt_box_autoadd_story_setup(deserializer);
+    var var_checkpoints = sse_decode_list_checkpoint(deserializer);
+    var var_downloadUrl = sse_decode_opt_String(deserializer);
+    var var_bookId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    return BookSettings(
+      document: var_document,
+      title: var_title,
+      totalPages: var_totalPages,
+      pageOffset: var_pageOffset,
+      story: var_story,
+      checkpoints: var_checkpoints,
+      downloadUrl: var_downloadUrl,
+      bookId: var_bookId,
+    );
+  }
+
+  @protected
   BookmarkView sse_decode_bookmark_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_slot = sse_decode_u_8(deserializer);
@@ -1535,6 +1985,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  BookSettings sse_decode_box_autoadd_book_settings(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_book_settings(deserializer));
   }
 
   @protected
@@ -1613,12 +2071,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   CatalogEntry sse_decode_catalog_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_authors = sse_decode_list_String(deserializer);
     var var_formats = sse_decode_list_String(deserializer);
     var var_document = sse_decode_opt_String(deserializer);
     var var_downloadUrl = sse_decode_opt_String(deserializer);
     return CatalogEntry(
+      id: var_id,
       title: var_title,
       authors: var_authors,
       formats: var_formats,
@@ -1633,6 +2093,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_items = sse_decode_list_catalog_entry(deserializer);
     var var_nextCursor = sse_decode_opt_String(deserializer);
     return CatalogResult(items: var_items, nextCursor: var_nextCursor);
+  }
+
+  @protected
+  Checkpoint sse_decode_checkpoint(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_paperPage = sse_decode_u_16(deserializer);
+    var var_ebook = sse_decode_f_64(deserializer);
+    return Checkpoint(paperPage: var_paperPage, ebook: var_ebook);
   }
 
   @protected
@@ -1786,6 +2254,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Checkpoint> sse_decode_list_checkpoint(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Checkpoint>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_checkpoint(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<OutlineItem> sse_decode_list_outline_item(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1795,6 +2275,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_outline_item(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getInt64List(len_);
   }
 
   @protected
@@ -1836,6 +2323,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  BookSettings? sse_decode_opt_box_autoadd_book_settings(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_book_settings(deserializer));
     } else {
       return null;
     }
@@ -2000,6 +2500,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pageOffset = sse_decode_i_16(deserializer);
     var var_storyFirstPage = sse_decode_opt_box_autoadd_u_16(deserializer);
     var var_storyLastPage = sse_decode_opt_box_autoadd_u_16(deserializer);
+    var var_checkpoints = sse_decode_u_32(deserializer);
+    var var_bookId = sse_decode_opt_box_autoadd_i_64(deserializer);
     return SlotBook(
       title: var_title,
       document: var_document,
@@ -2007,6 +2509,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pageOffset: var_pageOffset,
       storyFirstPage: var_storyFirstPage,
       storyLastPage: var_storyLastPage,
+      checkpoints: var_checkpoints,
+      bookId: var_bookId,
     );
   }
 
@@ -2015,11 +2519,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_opt_String(deserializer);
     var var_document = sse_decode_opt_String(deserializer);
+    var var_bookId = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_page = sse_decode_u_16(deserializer);
     var var_percentage = sse_decode_opt_box_autoadd_f_64(deserializer);
     return SlotSummary(
       title: var_title,
       document: var_document,
+      bookId: var_bookId,
       page: var_page,
       percentage: var_percentage,
     );
@@ -2141,6 +2647,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_book_settings(BookSettings self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.document, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_u_16(self.totalPages, serializer);
+    sse_encode_i_16(self.pageOffset, serializer);
+    sse_encode_opt_box_autoadd_story_setup(self.story, serializer);
+    sse_encode_list_checkpoint(self.checkpoints, serializer);
+    sse_encode_opt_String(self.downloadUrl, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.bookId, serializer);
+  }
+
+  @protected
   void sse_encode_bookmark_view(BookmarkView self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_8(self.slot, serializer);
@@ -2162,6 +2681,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_book_settings(
+    BookSettings self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_book_settings(self, serializer);
   }
 
   @protected
@@ -2257,6 +2785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_catalog_entry(CatalogEntry self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_list_String(self.authors, serializer);
     sse_encode_list_String(self.formats, serializer);
@@ -2269,6 +2798,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_catalog_entry(self.items, serializer);
     sse_encode_opt_String(self.nextCursor, serializer);
+  }
+
+  @protected
+  void sse_encode_checkpoint(Checkpoint self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self.paperPage, serializer);
+    sse_encode_f_64(self.ebook, serializer);
   }
 
   @protected
@@ -2380,6 +2916,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_checkpoint(
+    List<Checkpoint> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_checkpoint(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_outline_item(
     List<OutlineItem> self,
     SseSerializer serializer,
@@ -2389,6 +2937,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_outline_item(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putInt64List(self);
   }
 
   @protected
@@ -2442,6 +3000,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_book_settings(
+    BookSettings? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_book_settings(self, serializer);
     }
   }
 
@@ -2596,6 +3167,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_16(self.pageOffset, serializer);
     sse_encode_opt_box_autoadd_u_16(self.storyFirstPage, serializer);
     sse_encode_opt_box_autoadd_u_16(self.storyLastPage, serializer);
+    sse_encode_u_32(self.checkpoints, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.bookId, serializer);
   }
 
   @protected
@@ -2603,6 +3176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.title, serializer);
     sse_encode_opt_String(self.document, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.bookId, serializer);
     sse_encode_u_16(self.page, serializer);
     sse_encode_opt_box_autoadd_f_64(self.percentage, serializer);
   }
@@ -2675,15 +3249,28 @@ class SyncMarkAppImpl extends RustOpaque implements SyncMarkApp {
         RustLib.instance.api.rust_arc_decrement_strong_count_SyncMarkAppPtr,
   );
 
+  /// Add a checkpoint to the current slot's book: paper page `paper_page` starts at `ebook`
+  /// (0-1), e.g. the `start` of a chapter from [`fetch_outline`]. Saved like
+  /// [`Self::update_book_settings`].
+  BookmarkView addCheckpoint({required int paperPage, required double ebook}) =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppAddCheckpoint(
+        that: this,
+        paperPage: paperPage,
+        ebook: ebook,
+      );
+
   /// Put a BookOrbit book in the current slot.
   /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
-  /// pages map proportionally, shifted by `page_offset`.
+  /// pages map proportionally, shifted by `page_offset`. The catalog's `download_url` and
+  /// `book_id` are kept to read the ebook's chapters again ("Adjust sync") and fetch its cover.
   BookmarkView assignBook({
     required String document,
     required String title,
     required int totalPages,
     required int pageOffset,
     StorySetup? story,
+    String? downloadUrl,
+    PlatformInt64? bookId,
   }) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppAssignBook(
     that: this,
     document: document,
@@ -2691,14 +3278,25 @@ class SyncMarkAppImpl extends RustOpaque implements SyncMarkApp {
     totalPages: totalPages,
     pageOffset: pageOffset,
     story: story,
+    downloadUrl: downloadUrl,
+    bookId: bookId,
   );
 
   /// A new BLE connection to the bookmark: drop any half-received sync.
   void beginHardwareSync() => RustLib.instance.api
       .crateApiSyncmarkSyncMarkAppBeginHardwareSync(that: this);
 
+  /// The current slot's book and how its pages map onto the ebook, if it has a book.
+  BookSettings? bookSettings() =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppBookSettings(that: this);
+
   BookmarkView clearSlot() =>
       RustLib.instance.api.crateApiSyncmarkSyncMarkAppClearSlot(that: this);
+
+  /// The cached cover of BookOrbit book `book_id`, as a file path, if one is cached. Does not
+  /// touch the network; see [`Self::refresh_cover`].
+  String? coverPath({required PlatformInt64 bookId}) => RustLib.instance.api
+      .crateApiSyncmarkSyncMarkAppCoverPath(that: this, bookId: bookId);
 
   /// Stable id for this install; pass it with every [`Connection`] call.
   String deviceId() =>
@@ -2720,17 +3318,45 @@ class SyncMarkAppImpl extends RustOpaque implements SyncMarkApp {
   BookmarkView press({required Button button}) => RustLib.instance.api
       .crateApiSyncmarkSyncMarkAppPress(that: this, button: button);
 
+  /// Drop cached covers of books not in `library_ids` (BookOrbit book ids) nor in a slot.
+  void pruneCovers({required Int64List libraryIds}) =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppPruneCovers(
+        that: this,
+        libraryIds: libraryIds,
+      );
+
   /// Feed one `frames` notification. When the sync is complete it is accepted into the
   /// companion and the state file is saved *before* the Ack is returned, so acknowledged
   /// events are never lost.
   FrameOutcome receiveFrame({required List<int> frame}) => RustLib.instance.api
       .crateApiSyncmarkSyncMarkAppReceiveFrame(that: this, frame: frame);
 
+  /// Bring the cached cover of `book_id` up to date with BookOrbit (revalidated with its ETag,
+  /// at most once per `max_age_seconds`; `0` always asks) and return its path, `None` when the
+  /// book has no cover. On a network error the cached cover stays.
+  Future<String?> refreshCover({
+    required Connection connection,
+    required PlatformInt64 bookId,
+    required int maxAgeSeconds,
+  }) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppRefreshCover(
+    that: this,
+    connection: connection,
+    bookId: bookId,
+    maxAgeSeconds: maxAgeSeconds,
+  );
+
   /// Where BookOrbit has the current slot's book (ebook/audiobook), as a print page.
   Future<int?> remotePage({required Connection connection}) =>
       RustLib.instance.api.crateApiSyncmarkSyncMarkAppRemotePage(
         that: this,
         connection: connection,
+      );
+
+  /// Remove the checkpoint on `paper_page` from the current slot's book.
+  BookmarkView removeCheckpoint({required int paperPage}) =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppRemoveCheckpoint(
+        that: this,
+        paperPage: paperPage,
       );
 
   /// Show `slot` (0-3) on the bookmark.
@@ -2766,6 +3392,28 @@ class SyncMarkAppImpl extends RustOpaque implements SyncMarkApp {
   /// bookmark becomes the page source again.
   BookmarkView unpairDevice() =>
       RustLib.instance.api.crateApiSyncmarkSyncMarkAppUnpairDevice(that: this);
+
+  /// "Adjust sync": replace how the current slot's book maps onto the ebook. Unlike
+  /// [`Self::assign_book`] the page, reading history and anything queued are kept, and the
+  /// current page is queued as progress under the new mapping, so the next sync corrects
+  /// BookOrbit's position. `download_url` and `book_id`, when given, replace the ones kept for
+  /// the book (e.g. found again in the library for a book added before they were kept).
+  BookmarkView updateBookSettings({
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    String? downloadUrl,
+    PlatformInt64? bookId,
+  }) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppUpdateBookSettings(
+    that: this,
+    totalPages: totalPages,
+    pageOffset: pageOffset,
+    story: story,
+    checkpoints: checkpoints,
+    downloadUrl: downloadUrl,
+    bookId: bookId,
+  );
 
   BookmarkView view() =>
       RustLib.instance.api.crateApiSyncmarkSyncMarkAppView(that: this);

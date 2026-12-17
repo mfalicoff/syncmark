@@ -9,6 +9,22 @@ Screens: BookOrbit login (KOReader sync user), the virtual bookmark (4 slots, Up
 a book picker that reads the BookOrbit library, and the SyncMark device screen (pair / unpair,
 last sync, battery, pages, "use phone as bookmark").
 
+**Adjust sync**: tap the book's header on the bookmark screen (cover and title), the tune button
+next to "Change book", or More > Adjust sync. It reopens the book's setup prefilled (page count,
+story pages, the ebook's first and last chapters, read again from the ebook's download link kept
+with the book) and adds **Checkpoints**: "page 187 is the start of Chapter 12", prefilled with the
+current page and the chapter the mapping puts it in. Saving keeps the page and the reading
+history, and syncs the corrected position. Books added before the download link was kept can find
+their ebook in the library again, or take checkpoints as a percentage of the ebook.
+
+**Covers** come from BookOrbit's catalog thumbnails (`lib/covers.dart`, cache in
+`rust/src/covers.rs`): cached in the app support directory under `covers/` by BookOrbit book id,
+shown at once, and revalidated in the background with the ETag at most once a day per book (an
+hour in the book picker; pull to refresh there always checks). Covers of books no longer in the
+library or a slot are pruned after the picker loads the whole library, and the cache holds at most
+500. Without a cover (none in BookOrbit, offline, or a book added before its id was kept) the
+generated cover is shown. The Android reading notification uses the cached cover as its large icon.
+
 The look is dark with a lime accent, set in [Geist](https://vercel.com/font) (`fonts/`, SIL OFL):
 colours and component styles live in `lib/theme.dart`.
 

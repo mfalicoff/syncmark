@@ -13,12 +13,12 @@ pub mod outbox;
 pub mod reading;
 pub mod virtual_bookmark;
 
-pub use book::{Book, BookError, StoryMapping};
+pub use book::{Anchor, Book, BookError, StoryMapping};
 pub use bookorbit::{
-    BookOrbitClient, BookStats, CatalogBook, CatalogFile, CatalogPage, Credentials, DeviceInfo, ProgressSync, ProgressUpdate,
+    BookOrbitClient, BookStats, CatalogBook, CatalogFile, CatalogPage, Cover, Credentials, DeviceInfo, ProgressSync, ProgressUpdate,
     ReadingStatsSync, RemoteProgress, StatsUploadResult, SyncError,
 };
-pub use companion::{Accepted, Companion, CompletedSync, SyncReceiver};
+pub use companion::{Accepted, Companion, CompletedSync, SyncReceiver, UpdateBookError};
 pub use outbox::{FlushReport, Outbox};
 pub use reading::{PageStat, ReadingPolicy};
 pub use virtual_bookmark::VirtualBookmark;

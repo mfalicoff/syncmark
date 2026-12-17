@@ -62,6 +62,7 @@ def main() -> int:
     ap.add_argument("--book", default="BOOK", help="env prefix of the book (BOOK or LOPSIDED)")
     ap.add_argument("--push", type=float, help="push this percentage first")
     ap.add_argument("--expect-chapter", type=int, required=True)
+    ap.add_argument("--exact", action="store_true", help="only that chapter on screen (default: within one)")
     ap.add_argument("--out", default=".")
     args = ap.parse_args()
     env = lambda k: os.environ[f"{args.book}_{k}"]  # noqa: E731
@@ -88,7 +89,8 @@ def main() -> int:
 
     print(f"{args.book}: reader shows {sections}; percentages on screen {pct[:3]}; screenshot {shot}")
     chapters = [int(s.split()[-1]) for s in sections if re.fullmatch(r"Chapter \d+", s)]
-    if chapters and min(abs(c - args.expect_chapter) for c in chapters) <= 1 and not any(s in ("Notes", "Appendix", "Foreword") for s in sections):
+    near = chapters == [args.expect_chapter] if args.exact else chapters and min(abs(c - args.expect_chapter) for c in chapters) <= 1
+    if near and not any(s in ("Notes", "Appendix", "Foreword") for s in sections):
         print(f"PASS: the web reader opened at chapter {args.expect_chapter}")
         return 0
     print(f"FAIL: expected chapter {args.expect_chapter}")

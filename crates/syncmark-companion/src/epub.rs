@@ -1,8 +1,10 @@
 //! Reading an EPUB's table of contents and placing each entry as a fraction of the book's text,
 //! so a paper edition's story pages can be lined up with the ebook's story (see [`crate::book`]).
 //!
-//! Positions are measured in characters of text (markup and whitespace excluded) along the
-//! spine. Readers measure position in slightly different ways, so treat them as estimates.
+//! Positions are measured in bytes of the spine documents, as foliate-js (BookOrbit's web
+//! reader) does: a chapter starts where its file starts. Measuring visible text instead put chapter
+//! starts up to a third of a chapter early in that reader. Other readers measure position in
+//! slightly different ways, so treat positions as estimates.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -60,7 +62,7 @@ pub fn outline(epub: &[u8]) -> Result<Outline, EpubError> {
             spine_text.push((path, raw));
         }
     }
-    let lengths: Vec<usize> = spine_text.iter().map(|(_, raw)| text_len(raw)).collect();
+    let lengths: Vec<usize> = spine_text.iter().map(|(_, raw)| raw.len()).collect();
     let total: usize = lengths.iter().sum::<usize>().max(1);
     let mut starts = HashMap::new();
     let mut acc = 0usize;
@@ -71,7 +73,7 @@ pub fn outline(epub: &[u8]) -> Result<Outline, EpubError> {
     let position = |href_path: &str, fragment: Option<&str>| -> Option<f64> {
         let base = *starts.get(href_path)?;
         let within = match fragment {
-            Some(id) => spine_text.iter().find(|(p, _)| p == href_path).map_or(0, |(_, raw)| text_len_before_id(raw, id)),
+            Some(id) => spine_text.iter().find(|(p, _)| p == href_path).map_or(0, |(_, raw)| bytes_before_id(raw, id)),
             None => 0,
         };
         Some((base + within) as f64 / total as f64)
@@ -332,20 +334,15 @@ fn collapse(s: &str) -> String {
     unescape(&s.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Characters of visible text in an XHTML document (tags, comments and whitespace excluded).
-fn text_len(raw: &str) -> usize {
-    let body = raw.find("<body").map_or(raw, |i| &raw[i..]);
-    visible_chars(body)
-}
-
-/// Visible characters before the element with `id` (0 if not found).
-fn text_len_before_id(raw: &str, id: &str) -> usize {
+/// Bytes of the document before the element with `id`: 0 when no text comes before it (a
+/// heading at the top of a chapter) or it is not found.
+fn bytes_before_id(raw: &str, id: &str) -> usize {
     let body_at = raw.find("<body").unwrap_or(0);
     let needle_dq = format!("id=\"{id}\"");
     let needle_sq = format!("id='{id}'");
     let Some(at) = raw.find(&needle_dq).or_else(|| raw.find(&needle_sq)) else { return 0 };
     let tag_start = raw[..at].rfind('<').unwrap_or(at);
-    if tag_start <= body_at { 0 } else { visible_chars(&raw[body_at..tag_start]) }
+    if tag_start <= body_at || visible_chars(&raw[body_at..tag_start]) == 0 { 0 } else { tag_start }
 }
 
 fn visible_chars(s: &str) -> usize {
@@ -415,7 +412,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn places_entries_by_text_length_and_guesses_the_story() {
+    fn places_entries_by_file_size_and_guesses_the_story() {
         // Front matter 1+4, story 3×10, back matter 8+2 paragraphs: story spans 5/45 .. 35/45.
         let epub = build_epub(&[
             ("Title Page", 1),
@@ -432,19 +429,22 @@ pub(crate) mod tests {
         assert_eq!(o.entries[o.suggested_last].title, "Chapter 3");
         let first = &o.entries[o.suggested_first];
         let last = &o.entries[o.suggested_last];
-        // Expected positions from the visible characters each section contains.
-        let sizes: Vec<usize> =
-            [("Title Page", 1), ("Foreword", 4), ("Chapter 1", 10), ("Chapter 2", 10), ("Chapter 3", 10), ("Notes", 8), ("Appendix", 2)]
-                .iter()
-                .map(|(t, n)| {
-                    visible_chars(t) + (0..*n).map(|p| visible_chars(&format!("{t} paragraph {p} with some words."))).sum::<usize>()
-                })
-                .collect();
+        // Expected positions from the size of each section's file, as foliate-js measures.
+        let mut zip = zip::ZipArchive::new(Cursor::new(&epub[..])).unwrap();
+        let sizes: Vec<usize> = (0..7).map(|i| zip.by_name(&format!("OEBPS/text/s{i:02}.xhtml")).unwrap().size() as usize).collect();
         let total: usize = sizes.iter().sum();
         let at = |i: usize| sizes[..i].iter().sum::<usize>() as f64 / total as f64;
         assert!((first.start - at(2)).abs() < 1e-9, "{first:?}");
         assert!((last.end - at(5)).abs() < 1e-9, "{last:?}");
         assert!(o.entries.windows(2).all(|w| w[0].start < w[1].start && (w[0].end - w[1].start).abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_fragment_after_text_starts_where_its_tag_is() {
+        let raw = r#"<html><body><h1 id="a">One</h1><p>text</p><h2 id="b">Two</h2></body></html>"#;
+        assert_eq!(bytes_before_id(raw, "a"), 0, "nothing before it: the file's start");
+        assert_eq!(bytes_before_id(raw, "b"), raw.find("<h2").unwrap());
+        assert_eq!(bytes_before_id(raw, "missing"), 0);
     }
 
     #[test]

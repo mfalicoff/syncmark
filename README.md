@@ -49,7 +49,10 @@ Editions differ, so a book can be lined up by its story: the paper pages where t
 starts and the last chapter ends are mapped onto the same chapters in the ebook, read from the
 EPUB's table of contents (`crates/syncmark-companion/src/epub.rs`). Front and back matter map onto
 their counterparts, so extra forewords, notes or appendices in either edition don't skew the
-position. Without it, pages map proportionally.
+position. Without it, pages map proportionally. Chapters are not the same length in every edition
+either, so "Adjust sync" in the app adds checkpoints in the middle of the book ("page 187 is where
+chapter 12 starts"); the mapping runs straight through each one, and saving sends the corrected
+position for the current page to BookOrbit.
 
 Reading time counts paper reading only: the gap between page turns, dropping gaps under 3 s
 (flicking) and capping gaps at 10 min (bookmark left open). Progress is pushed only for slots read
