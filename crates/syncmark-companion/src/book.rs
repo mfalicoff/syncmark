@@ -4,6 +4,10 @@
 //! the other way round. With a [`StoryMapping`] the paper's story pages (chapter 1 to the last
 //! chapter) are mapped onto the ebook's story section, and front and back matter onto their
 //! counterparts, so the end of the story in paper is the end of the story in the ebook.
+//!
+//! Chapters are not the same length in both editions either, so pages can drift in the middle
+//! of the book. An [`Anchor`] (a checkpoint) pins one paper page to one place in the ebook, e.g.
+//! "page 187 is where chapter 12 starts", and the mapping runs straight through every one.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,12 +18,20 @@ pub struct Book {
     pub title: String,
     /// Pages in the printed edition.
     pub total_pages: u16,
-    /// Added to the print page before mapping when there is no story mapping (a fixed shift).
+    /// Added to the print page before mapping when there is no story mapping and no checkpoint
+    /// (a fixed shift).
     #[serde(default)]
     pub page_offset: i16,
     /// Where the story sits in each edition; takes precedence over `page_offset`.
     #[serde(default)]
-    pub story: Option<StoryMapping>,
+    story: Option<StoryMapping>,
+    /// Checkpoints, in increasing order in both editions (see [`Book::with_anchors`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    anchors: Vec<Anchor>,
+    /// Where BookOrbit serves the ebook, to read its chapters again later. Books added before
+    /// this was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
 }
 
 /// The story's extent in the paper edition (pages) and in the ebook (fractions 0..1).
@@ -35,7 +47,15 @@ pub struct StoryMapping {
     pub ebook_end: f64,
 }
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+/// A checkpoint: the start of paper page `paper_page` is at `ebook` (a fraction 0..1) in the
+/// ebook, e.g. where a chapter starts.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub paper_page: u16,
+    pub ebook: f64,
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
 pub enum BookError {
     #[error("document id must be 32 hex characters (an MD5)")]
     BadDocument,
@@ -45,6 +65,16 @@ pub enum BookError {
     BadStoryPages,
     #[error("the ebook's story must start before it ends")]
     BadStoryEbook,
+    #[error("a checkpoint must be on a page from {min} to {max}, not {page}")]
+    AnchorPage { page: u16, min: u16, max: u16 },
+    #[error("a checkpoint must be inside the ebook's story ({:.1} % to {:.1} %), not at {:.1} %", min * 100.0, max * 100.0, ebook * 100.0)]
+    AnchorEbook { ebook: f64, min: f64, max: f64 },
+    #[error("there is already a checkpoint on page {0}")]
+    DuplicateAnchor(u16),
+    #[error(
+        "checkpoints must be in the same order in both editions: page {later} comes after page {earlier}, so it must be later in the ebook too"
+    )]
+    AnchorOrder { earlier: u16, later: u16 },
 }
 
 impl Book {
@@ -56,9 +86,19 @@ impl Book {
         if total_pages == 0 {
             return Err(BookError::NoPages);
         }
-        Ok(Self { document, title: title.to_owned(), total_pages, page_offset: 0, story: None })
+        Ok(Self { document, title: title.to_owned(), total_pages, page_offset: 0, story: None, anchors: Vec::new(), download_url: None })
     }
 
+    pub fn story(&self) -> Option<&StoryMapping> {
+        self.story.as_ref()
+    }
+
+    /// Checkpoints, by paper page.
+    pub fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+
+    /// Line the story up (see [`StoryMapping`]). Checkpoints already set must lie inside it.
     pub fn with_story(mut self, story: StoryMapping) -> Result<Self, BookError> {
         if story.paper_first < 1 || story.paper_first > story.paper_last || story.paper_last > self.total_pages {
             return Err(BookError::BadStoryPages);
@@ -67,14 +107,92 @@ impl Book {
             return Err(BookError::BadStoryEbook);
         }
         self.story = Some(story);
+        self.check_anchors(&self.anchors)?;
         Ok(self)
+    }
+
+    pub fn without_story(mut self) -> Self {
+        self.story = None;
+        self
+    }
+
+    /// Replace the checkpoints. Their order does not matter; they must be on different pages,
+    /// later pages must be later in the ebook, and with a story mapping they must lie strictly
+    /// inside the story in both editions (its start and end are already pinned). Without one, a
+    /// checkpoint can be on any page after the first, anywhere strictly inside the ebook.
+    pub fn with_anchors(mut self, mut anchors: Vec<Anchor>) -> Result<Self, BookError> {
+        anchors.sort_by_key(|a| a.paper_page);
+        self.check_anchors(&anchors)?;
+        self.anchors = anchors;
+        Ok(self)
+    }
+
+    /// Add one checkpoint (see [`Book::with_anchors`]).
+    pub fn with_anchor(self, anchor: Anchor) -> Result<Self, BookError> {
+        if self.anchors.iter().any(|a| a.paper_page == anchor.paper_page) {
+            return Err(BookError::DuplicateAnchor(anchor.paper_page));
+        }
+        let mut anchors = self.anchors.clone();
+        anchors.push(anchor);
+        self.with_anchors(anchors)
+    }
+
+    /// Remove the checkpoint on `paper_page`, if there is one.
+    pub fn without_anchor(mut self, paper_page: u16) -> Self {
+        self.anchors.retain(|a| a.paper_page != paper_page);
+        self
+    }
+
+    /// `anchors` sorted by page.
+    fn check_anchors(&self, anchors: &[Anchor]) -> Result<(), BookError> {
+        // The page range keeps each anchor's knot (page - 1 pages behind) strictly between the
+        // neighbouring fixed knots, so the mapping stays strictly increasing.
+        let (min_page, max_page, min_ebook, max_ebook) = match &self.story {
+            Some(s) => (s.paper_first + 1, s.paper_last, s.ebook_start, s.ebook_end),
+            None => (2, self.total_pages, 0.0, 1.0),
+        };
+        for a in anchors {
+            if a.paper_page < min_page || a.paper_page > max_page {
+                return Err(BookError::AnchorPage { page: a.paper_page, min: min_page, max: max_page });
+            }
+            if !(a.ebook > min_ebook && a.ebook < max_ebook) {
+                return Err(BookError::AnchorEbook { ebook: a.ebook, min: min_ebook, max: max_ebook });
+            }
+        }
+        for w in anchors.windows(2) {
+            if w[0].paper_page == w[1].paper_page {
+                return Err(BookError::DuplicateAnchor(w[0].paper_page));
+            }
+            if w[0].ebook >= w[1].ebook {
+                return Err(BookError::AnchorOrder { earlier: w[0].paper_page, later: w[1].paper_page });
+            }
+        }
+        Ok(())
+    }
+
+    /// (pages behind you, ebook fraction) breakpoints, when the book has a story mapping or
+    /// checkpoints: book start, story start, every checkpoint, story end, book end.
+    fn knots(&self) -> Option<Vec<(f64, f64)>> {
+        if self.story.is_none() && self.anchors.is_empty() {
+            return None;
+        }
+        let mut knots = vec![(0.0, 0.0)];
+        if let Some(s) = &self.story {
+            knots.push((f64::from(s.paper_first) - 1.0, s.ebook_start));
+        }
+        knots.extend(self.anchors.iter().map(|a| (f64::from(a.paper_page) - 1.0, a.ebook)));
+        if let Some(s) = &self.story {
+            knots.push((f64::from(s.paper_last), s.ebook_end));
+        }
+        knots.push((f64::from(self.total_pages), 1.0));
+        Some(knots)
     }
 
     /// Fraction of the book read when the bookmark is on `page`, in `0.0..=1.0`.
     pub fn percentage(&self, page: u16) -> f64 {
-        match &self.story {
+        match self.knots() {
             // Being on page p means p - 1 pages are behind you.
-            Some(story) => interpolate(&knots(story, self.total_pages), f64::from(page) - 1.0),
+            Some(knots) => interpolate(&knots, f64::from(page) - 1.0),
             None => {
                 let page = f64::from(page) + f64::from(self.page_offset);
                 (page / f64::from(self.total_pages)).clamp(0.0, 1.0)
@@ -84,9 +202,9 @@ impl Book {
 
     /// The print page at `percentage`, e.g. to show where the ebook or audiobook is.
     pub fn page_at(&self, percentage: f64) -> u16 {
-        let page = match &self.story {
-            Some(story) => {
-                let flipped: Vec<(f64, f64)> = knots(story, self.total_pages).iter().map(|&(x, y)| (y, x)).collect();
+        let page = match self.knots() {
+            Some(knots) => {
+                let flipped: Vec<(f64, f64)> = knots.iter().map(|&(x, y)| (y, x)).collect();
                 // Small epsilon so page_at(percentage(p)) == p despite rounding.
                 (interpolate(&flipped, percentage) + 1e-6).floor() + 1.0
             }
@@ -94,16 +212,6 @@ impl Book {
         };
         page.clamp(1.0, f64::from(self.total_pages)) as u16
     }
-}
-
-/// (pages behind you, ebook fraction) breakpoints: book start, story start, story end, book end.
-fn knots(story: &StoryMapping, total_pages: u16) -> [(f64, f64); 4] {
-    [
-        (0.0, 0.0),
-        (f64::from(story.paper_first) - 1.0, story.ebook_start),
-        (f64::from(story.paper_last), story.ebook_end),
-        (f64::from(total_pages), 1.0),
-    ]
 }
 
 /// Piecewise-linear interpolation through increasing `knots`, clamped at both ends.
@@ -203,6 +311,107 @@ mod tests {
     #[test]
     fn old_saved_books_without_story_still_load() {
         let json = format!(r#"{{"document":"{}","title":"t","total_pages":10,"page_offset":0}}"#, DOC.to_lowercase());
-        assert_eq!(serde_json::from_str::<Book>(&json).unwrap().story, None);
+        let book = serde_json::from_str::<Book>(&json).unwrap();
+        assert_eq!((book.story(), book.anchors(), book.download_url.as_deref()), (None, &[][..], None));
+    }
+
+    #[test]
+    fn saved_books_with_a_story_but_no_checkpoints_load_and_save_the_same() {
+        let json = format!(
+            r#"{{"document":"{}","title":"t","total_pages":320,"page_offset":0,"story":{{"paper_first":11,"paper_last":250,"ebook_start":0.125,"ebook_end":0.75}}}}"#,
+            DOC.to_lowercase()
+        );
+        let book = serde_json::from_str::<Book>(&json).unwrap();
+        assert_eq!(book, mapped());
+        assert_eq!(serde_json::to_string(&book).unwrap(), json, "no new fields written when unused");
+        let with = book.with_anchors(vec![Anchor { paper_page: 131, ebook: 0.6 }]).unwrap();
+        assert_eq!(serde_json::from_str::<Book>(&serde_json::to_string(&with).unwrap()).unwrap(), with);
+    }
+
+    /// Story 11-250 onto 12.5 %-75 %, plus checkpoints: page 131 starts at 60 % (the story
+    /// mapping alone puts it at 43.75 %), page 200 at 70 %.
+    fn anchored() -> Book {
+        mapped().with_anchors(vec![Anchor { paper_page: 200, ebook: 0.7 }, Anchor { paper_page: 131, ebook: 0.6 }]).unwrap()
+    }
+
+    #[test]
+    fn checkpoints_pin_pages_inside_the_story() {
+        let book = anchored();
+        assert_eq!(book.anchors().iter().map(|a| a.paper_page).collect::<Vec<_>>(), [131, 200], "kept in page order");
+        assert_eq!(book.percentage(11), 0.125, "story start unchanged");
+        assert_eq!(book.percentage(131), 0.6, "the start of page 131 is the checkpoint");
+        assert_eq!(book.percentage(200), 0.7);
+        assert_eq!(book.percentage(251), 0.75, "story end unchanged");
+        assert!((book.percentage(71) - (0.125 + 0.5 * (0.6 - 0.125))).abs() < 1e-12, "half way to the checkpoint");
+        assert_eq!(book.page_at(0.6), 131);
+        assert_eq!(book.percentage(1), 0.0);
+        assert_eq!(book.percentage(321), 1.0);
+    }
+
+    #[test]
+    fn checkpoints_work_without_a_story_mapping() {
+        let mut plain = Book::new(DOC, "t", 400).unwrap();
+        plain.page_offset = 7;
+        let book = plain.with_anchors(vec![Anchor { paper_page: 101, ebook: 0.5 }]).unwrap();
+        assert_eq!(book.percentage(1), 0.0, "checkpoints replace the page offset");
+        assert_eq!(book.percentage(101), 0.5);
+        assert_eq!(book.percentage(51), 0.25);
+        assert_eq!(book.percentage(251), 0.75);
+        assert_eq!(book.page_at(0.75), 251);
+        // Removing the last checkpoint brings back the proportional mapping with its offset.
+        let back = book.without_anchor(101);
+        assert_eq!(back.percentage(100), 107.0 / 400.0);
+    }
+
+    #[test]
+    fn checkpoints_round_trip_every_page() {
+        let plain = Book::new(DOC, "t", 320).unwrap();
+        let books = [
+            anchored(),
+            plain.clone().with_anchors(vec![Anchor { paper_page: 2, ebook: 0.3 }, Anchor { paper_page: 320, ebook: 0.99 }]).unwrap(),
+            plain.with_anchors(vec![Anchor { paper_page: 40, ebook: 0.01 }]).unwrap(),
+        ];
+        for book in books {
+            let mut last = -1.0;
+            for page in 1..=320 {
+                let p = book.percentage(page);
+                assert!(p > last, "monotonic at page {page} in {book:?}");
+                last = p;
+                assert_eq!(book.page_at(p), page, "round trip at page {page} in {book:?}");
+            }
+            assert_eq!(book.page_at(1.0), 320);
+            assert_eq!(book.page_at(0.0), 1);
+        }
+    }
+
+    #[test]
+    fn checkpoints_are_validated() {
+        let book = mapped();
+        let at = |paper_page, ebook| Anchor { paper_page, ebook };
+        // Inside the story in both editions: pages 12-250, ebook strictly between 12.5 % and 75 %.
+        assert!(book.clone().with_anchors(vec![at(12, 0.13), at(250, 0.74)]).is_ok());
+        assert_eq!(book.clone().with_anchors(vec![at(11, 0.2)]), Err(BookError::AnchorPage { page: 11, min: 12, max: 250 }));
+        assert_eq!(book.clone().with_anchors(vec![at(251, 0.7)]), Err(BookError::AnchorPage { page: 251, min: 12, max: 250 }));
+        for ebook in [0.125, 0.75, 0.1, 0.9, f64::NAN] {
+            assert!(matches!(book.clone().with_anchors(vec![at(100, ebook)]), Err(BookError::AnchorEbook { .. })), "{ebook}");
+        }
+        assert_eq!(book.clone().with_anchors(vec![at(100, 0.3), at(100, 0.4)]), Err(BookError::DuplicateAnchor(100)));
+        assert_eq!(book.clone().with_anchors(vec![at(150, 0.3), at(100, 0.4)]), Err(BookError::AnchorOrder { earlier: 100, later: 150 }));
+        assert_eq!(book.clone().with_anchors(vec![at(100, 0.4), at(150, 0.4)]), Err(BookError::AnchorOrder { earlier: 100, later: 150 }));
+        assert_eq!(anchored().with_anchor(at(131, 0.5)), Err(BookError::DuplicateAnchor(131)));
+        assert_eq!(anchored().with_anchor(at(150, 0.65)).unwrap().anchors().len(), 3);
+        assert!(matches!(anchored().with_anchor(at(150, 0.71)), Err(BookError::AnchorOrder { .. })));
+
+        // Without a story: any page after the first, strictly inside the ebook.
+        let plain = Book::new(DOC, "t", 300).unwrap();
+        assert!(plain.clone().with_anchors(vec![at(2, 0.001), at(300, 0.999)]).is_ok());
+        assert!(matches!(plain.clone().with_anchors(vec![at(1, 0.1)]), Err(BookError::AnchorPage { .. })));
+        assert!(matches!(plain.clone().with_anchors(vec![at(301, 0.1)]), Err(BookError::AnchorPage { .. })));
+        assert!(matches!(plain.clone().with_anchors(vec![at(50, 1.0)]), Err(BookError::AnchorEbook { .. })));
+
+        // A story set later must still contain the checkpoints.
+        let story = StoryMapping { paper_first: 11, paper_last: 250, ebook_start: 0.125, ebook_end: 0.75 };
+        let early = plain.with_anchors(vec![at(5, 0.05)]).unwrap();
+        assert!(matches!(early.with_story(story), Err(BookError::AnchorPage { .. })));
     }
 }
