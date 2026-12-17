@@ -1,0 +1,26 @@
+:name: SyncMark EN04
+:description: SyncMark firmware (EN04 sim build) on Renode's nRF52840 with the EN04's buttons and flash layout.
+
+# Build first, from firmware/:  cargo build-sim-en04
+# Run, from firmware/:          renode renode/syncmark-en04.resc
+# Press buttons in the monitor: gpio0.button_up PressAndRelease
+#
+# The image is linked at 0x27000, behind the real board's MBR + SoftDevice + UF2 bootloader.
+# Renode has none of them: the CPU starts straight from the image's vector table (the firmware
+# also points VTOR at it itself, cortex-m-rt `set-vtor`). The bootloader handoff
+# (MBR -> bootloader -> 0x27000) only runs on the board.
+
+using sysbus
+mach create "syncmark-en04"
+machine LoadPlatformDescription $ORIGIN/syncmark-en04.repl
+
+$elf?=$ORIGIN/../target/sim-en04/thumbv7em-none-eabihf/release/syncmark-firmware
+
+showAnalyzer uart0
+
+macro reset
+"""
+    sysbus LoadELF $elf
+    cpu VectorTableOffset 0x27000
+"""
+runMacro $reset
