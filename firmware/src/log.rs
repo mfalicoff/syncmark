@@ -1,5 +1,6 @@
-//! Logging that works in both builds: defmt over RTT on the DK, plain text over UARTE0 in the
-//! Renode build. Format strings use only `{}` with integers and `&str`, which both accept.
+//! Logging that works in every build: defmt over RTT on the DK (`rtt`), plain text lines
+//! elsewhere (`textlog`: UARTE0 in the Renode build, USB CDC-ACM serial on the EN04). Format
+//! strings use only `{}` with integers and `&str`, which both accept.
 
 #[cfg(feature = "rtt")]
 macro_rules! info {
@@ -10,13 +11,13 @@ macro_rules! warn {
     ($($t:tt)*) => { defmt::warn!($($t)*) };
 }
 
-#[cfg(feature = "sim")]
+#[cfg(not(feature = "rtt"))]
 macro_rules! info {
-    ($($t:tt)*) => { $crate::sim::log("INFO", format_args!($($t)*)) };
+    ($($t:tt)*) => { $crate::textlog::log("INFO", format_args!($($t)*)) };
 }
-#[cfg(feature = "sim")]
+#[cfg(not(feature = "rtt"))]
 macro_rules! warn {
-    ($($t:tt)*) => { $crate::sim::log("WARN", format_args!($($t)*)) };
+    ($($t:tt)*) => { $crate::textlog::log("WARN", format_args!($($t)*)) };
 }
 
 /// Short names for log lines (the core types only derive `Debug`).

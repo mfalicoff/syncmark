@@ -1,6 +1,6 @@
 [package]
 name = "syncmark-firmware"
-description = "SyncMark firmware for the nRF52840 DK prototype (Embassy)"
+description = "SyncMark firmware for the nRF52840 DK and the Seeed XIAO ePaper Display Board EN04 (Embassy)"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 version = "0.1.0"
@@ -8,6 +8,10 @@ publish = false
 
 # Its own workspace: built for thumbv7em-none-eabihf with its own Cargo.lock (excluded from the root one).
 [workspace]
+
+[build-dependencies]
+# build.rs writes memory.x from syncmark_core::layout and checks it.
+syncmark-core = { path = "../crates/syncmark-core" }
 
 [dependencies]
 syncmark-core = { path = "../crates/syncmark-core" }
@@ -30,6 +34,8 @@ nrf-mpsl = { version = "0.4", default-features = false, features = ["critical-se
 trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool", "default-packet-pool-mtu-251"], optional = true }
 bt-hci = { version = "0.10", default-features = false, optional = true }
 
+embassy-usb = { version = "0.6", default-features = false, optional = true }
+
 defmt = { version = "1", optional = true }
 defmt-rtt = { version = "1", optional = true }
 panic-probe = { version = "1", features = ["print-defmt"], optional = true }
@@ -40,10 +46,27 @@ static_cell = "2"
 heapless = "0.9"
 
 [features]
-default = ["ble"]
+default = ["board-dk", "ble", "rtt"]
+
+# --- Board: exactly one ---------------------------------------------------------------------
+# Nordic nRF52840 DK: image at 0, storage at the top of flash, flashed and logged over the
+# on-board J-Link.
+board-dk = []
+# Seeed XIAO ePaper Display Board EN04 (XIAO nRF52840 Plus): image at 0x27000 behind the
+# factory MBR + S140 + UF2 bootloader, storage below the bootloader. `set-vtor` points VTOR at
+# our own vector table, so interrupts never go through the MBR / SoftDevice forwarding.
+board-en04 = ["cortex-m-rt/set-vtor"]
+
+# --- Link: `ble` or `sim` ---------------------------------------------------------------------
 # The real device: BLE through Nordic's SoftDevice Controller (nrf-sdc + nrf-mpsl) and TrouBLE,
-# flash writes scheduled by MPSL, defmt logs over RTT.
-ble = ["rtt", "dep:nrf-sdc", "dep:nrf-mpsl", "dep:trouble-host", "dep:bt-hci"]
+# flash writes scheduled by MPSL.
+ble = ["dep:nrf-sdc", "dep:nrf-mpsl", "dep:trouble-host", "dep:bt-hci"]
+# Renode simulation: no radio, text logs on UARTE0 (P0.06, the DK's VCOM pin), flash through
+# the NVMC, a loopback "phone" that acks every sync.
+sim = ["cortex-m/critical-section-single-core"]
+
+# --- Logs: exactly one of `rtt`, `usb`, `sim` -------------------------------------------------
+# defmt over RTT (needs a debug probe: the DK's J-Link).
 rtt = [
     "dep:defmt",
     "dep:defmt-rtt",
@@ -58,9 +81,8 @@ rtt = [
     "trouble-host?/defmt",
     "bt-hci?/defmt",
 ]
-# Renode simulation (`--no-default-features --features sim`): no radio, text logs on UARTE0
-# (P0.06, the DK's VCOM pin), flash through the NVMC, a loopback "phone" that acks every sync.
-sim = ["cortex-m/critical-section-single-core"]
+# Text log lines over USB CDC-ACM serial (embassy-usb), for a board without a probe (EN04).
+usb = ["dep:embassy-usb"]
 
 [profile.release]
 debug = 2
