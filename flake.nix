@@ -10,7 +10,10 @@
     in
     {
       devShells = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
-        default = pkgs.mkShell {
+        # On macOS skip nixpkgs' C toolchain: its CC/LD/NIX_* variables leak into
+        # xcodebuild and break linking ("Unknown options: -Xlinker ..."). Xcode's clang
+        # is used for everything there.
+        default = (if pkgs.stdenv.hostPlatform.isDarwin then pkgs.mkShellNoCC else pkgs.mkShell) {
           # Rust comes from rustup, pinned by rust-toolchain.toml: cargokit (used by
           # flutter_rust_bridge) installs the iOS/Android targets through rustup.
           packages = with pkgs; [
@@ -33,6 +36,17 @@
           shellHook = ''
             export RUSTUP_HOME="''${RUSTUP_HOME:-$HOME/.rustup}"
             export PATH="''${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          ''
+          # mkShell's stdenv points DEVELOPER_DIR/SDKROOT at nixpkgs' apple-sdk and puts
+          # xcbuild's xcrun on PATH, which hides xcodebuild: Flutter then reports
+          # "Application not configured for iOS". Use the real Xcode instead.
+          + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+            unset SDKROOT MACOSX_DEPLOYMENT_TARGET
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -- '-xcbuild-' | paste -sd: -)"
+            export PATH
+          ''
+          + ''
 
             # testcontainers talks to the Docker API; on a podman host point it at the user socket.
             if [ -z "''${DOCKER_HOST:-}" ] && [ -S "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" ]; then

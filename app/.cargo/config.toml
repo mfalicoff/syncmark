@@ -1,0 +1,17 @@
+# Link Apple targets with Xcode's clang. Rust's default linker is whatever `cc` is on
+# PATH, which in a nix profile can be GCC ("unrecognized command-line option
+# '-target'") or a nix clang wrapper with the wrong SDK.
+[target.aarch64-apple-ios]
+linker = "/usr/bin/clang"
+
+[target.aarch64-apple-ios-sim]
+linker = "/usr/bin/clang"
+
+[target.x86_64-apple-ios]
+linker = "/usr/bin/clang"
+
+[target.aarch64-apple-darwin]
+linker = "/usr/bin/clang"
+
+[target.x86_64-apple-darwin]
+linker = "/usr/bin/clang"

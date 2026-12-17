@@ -350,7 +350,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" embed_and_thin";
+			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" embed_and_thin || exit $?\n# A Flutter SDK in the read-only nix store yields read-only copies (e.g. Flutter.framework.dSYM),\n# which then stop Xcode cleaning up its archive intermediates.\nchmod -R u+w \"$BUILT_PRODUCTS_DIR/Flutter.framework.dSYM\" \"$BUILT_PRODUCTS_DIR/Flutter.framework\" 2>/dev/null || true\n";
 		};
 		9740EEB61CF901F6004384FC /* Run Script */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -455,7 +455,8 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.SyncMarkWidgets;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.SyncMarkWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -484,7 +485,8 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.SyncMarkWidgets;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.SyncMarkWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -513,7 +515,8 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.SyncMarkWidgets;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.SyncMarkWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -597,7 +600,8 @@
 					"-weak_framework",
 					AppIntents,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -613,7 +617,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.RunnerTests;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -630,7 +635,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.RunnerTests;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -645,7 +651,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp.RunnerTests;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -785,7 +792,8 @@
 					"-weak_framework",
 					AppIntents,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -814,7 +822,8 @@
 					"-weak_framework",
 					AppIntents,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.syncmark.syncmarkApp;
+				DEVELOPMENT_TEAM = F9TKP8D39S;
+				PRODUCT_BUNDLE_IDENTIFIER = mfalicoff.syncmark.syncmarkApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
