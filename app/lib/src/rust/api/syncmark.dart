@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `book_with`, `change_book`, `client`, `control_bytes`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
+// These functions are ignored because they are not marked as `pub`: `book_with`, `change_book`, `client`, `control_bytes`, `covers_dir`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inner`, `PairedDevice`, `Saved`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -75,8 +75,8 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
 
   /// Put a BookOrbit book in the current slot.
   /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
-  /// pages map proportionally, shifted by `page_offset`. `download_url` (the catalog's) is
-  /// kept so the ebook's chapters can be read again for "Adjust sync".
+  /// pages map proportionally, shifted by `page_offset`. The catalog's `download_url` and
+  /// `book_id` are kept to read the ebook's chapters again ("Adjust sync") and fetch its cover.
   BookmarkView assignBook({
     required String document,
     required String title,
@@ -84,6 +84,7 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
     required int pageOffset,
     StorySetup? story,
     String? downloadUrl,
+    PlatformInt64? bookId,
   });
 
   /// A new BLE connection to the bookmark: drop any half-received sync.
@@ -93,6 +94,10 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   BookSettings? bookSettings();
 
   BookmarkView clearSlot();
+
+  /// The cached cover of BookOrbit book `book_id`, as a file path, if one is cached. Does not
+  /// touch the network; see [`Self::refresh_cover`].
+  String? coverPath({required PlatformInt64 bookId});
 
   /// Stable id for this install; pass it with every [`Connection`] call.
   String deviceId();
@@ -112,10 +117,22 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Up and Down also start or continue the reading session.
   BookmarkView press({required Button button});
 
+  /// Drop cached covers of books not in `library` (BookOrbit book ids) nor in a slot.
+  void pruneCovers({required Int64List library_});
+
   /// Feed one `frames` notification. When the sync is complete it is accepted into the
   /// companion and the state file is saved *before* the Ack is returned, so acknowledged
   /// events are never lost.
   FrameOutcome receiveFrame({required List<int> frame});
+
+  /// Bring the cached cover of `book_id` up to date with BookOrbit (revalidated with its ETag,
+  /// at most once per `max_age_seconds`; `0` always asks) and return its path, `None` when the
+  /// book has no cover. On a network error the cached cover stays.
+  Future<String?> refreshCover({
+    required Connection connection,
+    required PlatformInt64 bookId,
+    required int maxAgeSeconds,
+  });
 
   /// Where BookOrbit has the current slot's book (ebook/audiobook), as a print page.
   Future<int?> remotePage({required Connection connection});
@@ -149,13 +166,15 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// "Adjust sync": replace how the current slot's book maps onto the ebook. Unlike
   /// [`Self::assign_book`] the page, reading history and anything queued are kept, and the
   /// current page is queued as progress under the new mapping, so the next sync corrects
-  /// BookOrbit's position. `download_url`, when given, replaces the one kept for the book.
+  /// BookOrbit's position. `download_url` and `book_id`, when given, replace the ones kept for
+  /// the book (e.g. found again in the library for a book added before they were kept).
   BookmarkView updateBookSettings({
     required int totalPages,
     required int pageOffset,
     StorySetup? story,
     required List<Checkpoint> checkpoints,
     String? downloadUrl,
+    PlatformInt64? bookId,
   });
 
   BookmarkView view();
@@ -176,6 +195,9 @@ class BookSettings {
   /// kept (pick the book again, or adjust without chapter names).
   final String? downloadUrl;
 
+  /// BookOrbit's id for the book (for its cover); `None` for books added before it was kept.
+  final PlatformInt64? bookId;
+
   const BookSettings({
     required this.document,
     required this.title,
@@ -184,6 +206,7 @@ class BookSettings {
     this.story,
     required this.checkpoints,
     this.downloadUrl,
+    this.bookId,
   });
 
   @override
@@ -194,7 +217,8 @@ class BookSettings {
       pageOffset.hashCode ^
       story.hashCode ^
       checkpoints.hashCode ^
-      downloadUrl.hashCode;
+      downloadUrl.hashCode ^
+      bookId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -207,7 +231,8 @@ class BookSettings {
           pageOffset == other.pageOffset &&
           story == other.story &&
           checkpoints == other.checkpoints &&
-          downloadUrl == other.downloadUrl;
+          downloadUrl == other.downloadUrl &&
+          bookId == other.bookId;
 }
 
 class BookmarkView {
@@ -295,6 +320,8 @@ class BookmarkView {
 enum Button { up, down, nextSlot }
 
 class CatalogEntry {
+  /// BookOrbit's book id (for its cover, see [`SyncMarkApp::refresh_cover`]).
+  final PlatformInt64 id;
   final String title;
   final List<String> authors;
   final List<String> formats;
@@ -306,6 +333,7 @@ class CatalogEntry {
   final String? downloadUrl;
 
   const CatalogEntry({
+    required this.id,
     required this.title,
     required this.authors,
     required this.formats,
@@ -315,6 +343,7 @@ class CatalogEntry {
 
   @override
   int get hashCode =>
+      id.hashCode ^
       title.hashCode ^
       authors.hashCode ^
       formats.hashCode ^
@@ -326,6 +355,7 @@ class CatalogEntry {
       identical(this, other) ||
       other is CatalogEntry &&
           runtimeType == other.runtimeType &&
+          id == other.id &&
           title == other.title &&
           authors == other.authors &&
           formats == other.formats &&
@@ -672,6 +702,9 @@ class SlotBook {
   /// Checkpoints pinning paper pages to places in the ebook (see [`BookSettings`]).
   final int checkpoints;
 
+  /// BookOrbit's id for the book, for its cover; `None` for books added before it was kept.
+  final PlatformInt64? bookId;
+
   const SlotBook({
     required this.title,
     required this.document,
@@ -680,6 +713,7 @@ class SlotBook {
     this.storyFirstPage,
     this.storyLastPage,
     required this.checkpoints,
+    this.bookId,
   });
 
   @override
@@ -690,7 +724,8 @@ class SlotBook {
       pageOffset.hashCode ^
       storyFirstPage.hashCode ^
       storyLastPage.hashCode ^
-      checkpoints.hashCode;
+      checkpoints.hashCode ^
+      bookId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -703,7 +738,8 @@ class SlotBook {
           pageOffset == other.pageOffset &&
           storyFirstPage == other.storyFirstPage &&
           storyLastPage == other.storyLastPage &&
-          checkpoints == other.checkpoints;
+          checkpoints == other.checkpoints &&
+          bookId == other.bookId;
 }
 
 /// One of the bookmark's slots, for the slot picker.
@@ -711,6 +747,9 @@ class SlotSummary {
   /// The book in the slot, if any.
   final String? title;
   final String? document;
+
+  /// BookOrbit's id for the slot's book, for its cover.
+  final PlatformInt64? bookId;
 
   /// The slot's page, as [`BookmarkView::page`] would show it for this slot.
   final int page;
@@ -721,13 +760,18 @@ class SlotSummary {
   const SlotSummary({
     this.title,
     this.document,
+    this.bookId,
     required this.page,
     this.percentage,
   });
 
   @override
   int get hashCode =>
-      title.hashCode ^ document.hashCode ^ page.hashCode ^ percentage.hashCode;
+      title.hashCode ^
+      document.hashCode ^
+      bookId.hashCode ^
+      page.hashCode ^
+      percentage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -736,6 +780,7 @@ class SlotSummary {
           runtimeType == other.runtimeType &&
           title == other.title &&
           document == other.document &&
+          bookId == other.bookId &&
           page == other.page &&
           percentage == other.percentage;
 }

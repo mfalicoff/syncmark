@@ -30,6 +30,8 @@ data class LiveState(
     val pageStartedAt: Long?,
     val endsAt: Long?,
     val pending: Int,
+    /** The book's cached BookOrbit cover, shown as the large icon. */
+    val coverPath: String? = null,
 ) {
     companion object {
         fun fromJson(o: JSONObject) = LiveState(
@@ -42,6 +44,7 @@ data class LiveState(
             pageStartedAt = if (o.isNull("page_started_at")) null else o.optLong("page_started_at"),
             endsAt = if (o.isNull("ends_at")) null else o.optLong("ends_at"),
             pending = o.optInt("pending"),
+            coverPath = o.optStringOrNull("cover_path"),
         )
 
         private fun JSONObject.optStringOrNull(key: String) = if (isNull(key)) null else optString(key)

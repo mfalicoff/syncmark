@@ -32,6 +32,10 @@ pub struct Book {
     /// this was kept have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_url: Option<String>,
+    /// BookOrbit's id for the book ([`crate::CatalogBook::id`]), e.g. to fetch its cover. Books
+    /// added before this was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_id: Option<i64>,
 }
 
 /// The story's extent in the paper edition (pages) and in the ebook (fractions 0..1).
@@ -86,7 +90,16 @@ impl Book {
         if total_pages == 0 {
             return Err(BookError::NoPages);
         }
-        Ok(Self { document, title: title.to_owned(), total_pages, page_offset: 0, story: None, anchors: Vec::new(), download_url: None })
+        Ok(Self {
+            document,
+            title: title.to_owned(),
+            total_pages,
+            page_offset: 0,
+            story: None,
+            anchors: Vec::new(),
+            download_url: None,
+            book_id: None,
+        })
     }
 
     pub fn story(&self) -> Option<&StoryMapping> {

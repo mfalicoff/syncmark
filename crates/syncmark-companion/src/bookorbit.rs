@@ -202,6 +202,51 @@ impl BookOrbitClient {
         std::io::Read::take(response.into_reader(), LIMIT).read_to_end(&mut bytes).map_err(|e| SyncError::Transport(e.to_string()))?;
         Ok(bytes)
     }
+
+    /// The cover of catalog book `book_id` ([`CatalogBook::id`]). With the `etag` of a cached
+    /// copy, BookOrbit answers [`Cover::NotModified`] when it has not changed.
+    pub fn cover(&self, book_id: i64, etag: Option<&str>) -> Result<Cover, SyncError> {
+        const LIMIT: u64 = 10 * 1024 * 1024;
+        let mut request = self
+            .agent
+            .get(&format!("{}/plugin/catalog/books/{book_id}/thumbnail", self.root))
+            .set("x-auth-user", &self.credentials.username)
+            .set("x-auth-key", &self.credentials.key);
+        if let Some(etag) = etag {
+            request = request.set("If-None-Match", etag);
+        }
+        let response = match self.call(request.call()) {
+            Err(SyncError::Http { status: 404, .. }) => return Ok(Cover::NoCover),
+            other => other?,
+        };
+        if response.status() == 304 {
+            return Ok(Cover::NotModified);
+        }
+        let content_type = response.content_type().to_owned();
+        let etag = response.header("ETag").map(str::to_owned);
+        let mut bytes = Vec::new();
+        std::io::Read::take(response.into_reader(), LIMIT).read_to_end(&mut bytes).map_err(|e| SyncError::Transport(e.to_string()))?;
+        if bytes.is_empty() {
+            return Ok(Cover::NoCover);
+        }
+        Ok(Cover::Image { bytes, content_type, etag })
+    }
+}
+
+/// A book cover from [`BookOrbitClient::cover`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cover {
+    Image {
+        bytes: Vec<u8>,
+        /// e.g. `image/jpeg`.
+        content_type: String,
+        /// Send it back as `If-None-Match` to revalidate.
+        etag: Option<String>,
+    },
+    /// The cached copy (its ETag was sent) is still current.
+    NotModified,
+    /// The book has no cover.
+    NoCover,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -454,6 +499,42 @@ mod tests {
         assert_eq!(page.next_cursor, None);
         assert_eq!(page.items[0].authors, ["Frank Herbert"]);
         assert_eq!(page.items[0].document(), Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    }
+
+    #[test]
+    fn fetches_covers_and_revalidates_with_the_etag() {
+        let mut server = Server::new();
+        let path = "/api/v1/koreader/plugin/catalog/books/7/thumbnail";
+        let fresh = server
+            .mock("GET", path)
+            .match_header("x-auth-user", "max")
+            .match_header("x-auth-key", "5ebe2294ecd0e0f08eab7690d2a6ee69")
+            .match_header("if-none-match", Matcher::Missing)
+            .with_header("content-type", "image/png")
+            .with_header("etag", "\"1767225600000\"")
+            .with_header("cache-control", "no-cache")
+            .with_body([0x89, b'P', b'N', b'G'])
+            .create();
+        let cached = server
+            .mock("GET", path)
+            .match_header("x-auth-user", "max")
+            .match_header("if-none-match", "\"1767225600000\"")
+            .with_status(304)
+            .create();
+        server.mock("GET", "/api/v1/koreader/plugin/catalog/books/8/thumbnail").with_status(404).create();
+        server.mock("GET", "/api/v1/koreader/plugin/catalog/books/9/thumbnail").with_status(401).create();
+
+        let c = client(&server);
+        let cover = c.cover(7, None).unwrap();
+        assert_eq!(
+            cover,
+            Cover::Image { bytes: vec![0x89, b'P', b'N', b'G'], content_type: "image/png".into(), etag: Some("\"1767225600000\"".into()) }
+        );
+        assert_eq!(c.cover(7, Some("\"1767225600000\"")).unwrap(), Cover::NotModified);
+        assert_eq!(c.cover(8, None).unwrap(), Cover::NoCover);
+        assert!(matches!(c.cover(9, None), Err(SyncError::Unauthorized)));
+        fresh.assert();
+        cached.assert();
     }
 
     #[test]

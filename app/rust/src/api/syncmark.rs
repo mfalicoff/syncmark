@@ -48,6 +48,8 @@ pub struct SlotBook {
     pub story_last_page: Option<u16>,
     /// Checkpoints pinning paper pages to places in the ebook (see [`BookSettings`]).
     pub checkpoints: u32,
+    /// BookOrbit's id for the book, for its cover; `None` for books added before it was kept.
+    pub book_id: Option<i64>,
 }
 
 /// A checkpoint: the start of paper page `paper_page` is at `ebook` (0-1) in the ebook, e.g.
@@ -70,6 +72,8 @@ pub struct BookSettings {
     /// Where to download the ebook for [`fetch_outline`]; `None` for books added before it was
     /// kept (pick the book again, or adjust without chapter names).
     pub download_url: Option<String>,
+    /// BookOrbit's id for the book (for its cover); `None` for books added before it was kept.
+    pub book_id: Option<i64>,
 }
 
 /// One of the bookmark's slots, for the slot picker.
@@ -77,6 +81,8 @@ pub struct SlotSummary {
     /// The book in the slot, if any.
     pub title: Option<String>,
     pub document: Option<String>,
+    /// BookOrbit's id for the slot's book, for its cover.
+    pub book_id: Option<i64>,
     /// The slot's page, as [`BookmarkView::page`] would show it for this slot.
     pub page: u16,
     /// Share of the book read, 0-1, when a book is assigned.
@@ -171,6 +177,8 @@ pub struct FrameOutcome {
 }
 
 pub struct CatalogEntry {
+    /// BookOrbit's book id (for its cover, see [`SyncMarkApp::refresh_cover`]).
+    pub id: i64,
     pub title: String,
     pub authors: Vec<String>,
     pub formats: Vec<String>,
@@ -255,6 +263,7 @@ pub fn fetch_catalog(connection: Connection, device_id: String, cursor: Option<S
             .items
             .into_iter()
             .map(|b| CatalogEntry {
+                id: b.id,
                 document: b.document().map(str::to_owned),
                 download_url: b.document_file().and_then(|f| f.download_url.clone()),
                 formats: b.files.iter().map(|f| f.format.clone()).collect(),
@@ -570,9 +579,10 @@ impl SyncMarkApp {
 
     /// Put a BookOrbit book in the current slot.
     /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
-    /// pages map proportionally, shifted by `page_offset`. `download_url` (the catalog's) is
-    /// kept so the ebook's chapters can be read again for "Adjust sync".
+    /// pages map proportionally, shifted by `page_offset`. The catalog's `download_url` and
+    /// `book_id` are kept to read the ebook's chapters again ("Adjust sync") and fetch its cover.
     #[frb(sync)]
+    #[allow(clippy::too_many_arguments, reason = "mirrors the setup screen's fields; flutter_rust_bridge makes them named in Dart")]
     pub fn assign_book(
         &self,
         document: String,
@@ -581,9 +591,11 @@ impl SyncMarkApp {
         page_offset: i16,
         story: Option<StorySetup>,
         download_url: Option<String>,
+        book_id: Option<i64>,
     ) -> Result<BookmarkView> {
         let mut book = book_with(&document, &title, total_pages, page_offset, story, &[])?;
         book.download_url = download_url;
+        book.book_id = book_id;
         let mut s = self.lock();
         let slot = s.bookmark.slot;
         s.companion.assign(slot, Some(book));
@@ -609,13 +621,15 @@ impl SyncMarkApp {
             }),
             checkpoints: book.anchors().iter().map(|a| Checkpoint { paper_page: a.paper_page, ebook: a.ebook }).collect(),
             download_url: book.download_url.clone(),
+            book_id: book.book_id,
         })
     }
 
     /// "Adjust sync": replace how the current slot's book maps onto the ebook. Unlike
     /// [`Self::assign_book`] the page, reading history and anything queued are kept, and the
     /// current page is queued as progress under the new mapping, so the next sync corrects
-    /// BookOrbit's position. `download_url`, when given, replaces the one kept for the book.
+    /// BookOrbit's position. `download_url` and `book_id`, when given, replace the ones kept for
+    /// the book (e.g. found again in the library for a book added before they were kept).
     #[frb(sync)]
     pub fn update_book_settings(
         &self,
@@ -624,12 +638,47 @@ impl SyncMarkApp {
         story: Option<StorySetup>,
         checkpoints: Vec<Checkpoint>,
         download_url: Option<String>,
+        book_id: Option<i64>,
     ) -> Result<BookmarkView> {
         self.change_book(|old| {
             let mut book = book_with(&old.document, &old.title, total_pages, page_offset, story, &checkpoints)?;
             book.download_url = download_url.or_else(|| old.download_url.clone());
+            book.book_id = book_id.or(old.book_id);
             Ok(book)
         })
+    }
+
+    fn covers_dir(&self) -> PathBuf {
+        self.inner.path.parent().unwrap_or(Path::new(".")).join("covers")
+    }
+
+    /// The cached cover of BookOrbit book `book_id`, as a file path, if one is cached. Does not
+    /// touch the network; see [`Self::refresh_cover`].
+    #[frb(sync)]
+    pub fn cover_path(&self, book_id: i64) -> Option<String> {
+        crate::covers::cached(&self.covers_dir(), book_id).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Bring the cached cover of `book_id` up to date with BookOrbit (revalidated with its ETag,
+    /// at most once per `max_age_seconds`; `0` always asks) and return its path, `None` when the
+    /// book has no cover. On a network error the cached cover stays.
+    pub fn refresh_cover(&self, connection: Connection, book_id: i64, max_age_seconds: u32) -> Result<Option<String>> {
+        let device_id = self.device_id();
+        let path = crate::covers::refresh(&self.covers_dir(), book_id, now_unix(), i64::from(max_age_seconds), |etag| {
+            client(&connection, &device_id).cover(book_id, etag)
+        })?;
+        Ok(path.map(|p| p.to_string_lossy().into_owned()))
+    }
+
+    /// Drop cached covers of books not in `library` (BookOrbit book ids) nor in a slot.
+    #[frb(sync)]
+    pub fn prune_covers(&self, library: Vec<i64>) -> Result<()> {
+        let mut keep = library;
+        {
+            let s = self.lock();
+            keep.extend((0..SLOTS as u8).filter_map(|i| s.companion.book(i).and_then(|b| b.book_id)));
+        }
+        crate::covers::prune(&self.covers_dir(), &keep)
     }
 
     /// Add a checkpoint to the current slot's book: paper page `paper_page` starts at `ebook`
@@ -875,6 +924,7 @@ fn view_of(s: &Saved, now: i64) -> BookmarkView {
             SlotSummary {
                 title: book.map(|b| b.title.clone()),
                 document: book.map(|b| b.document.clone()),
+                book_id: book.and_then(|b| b.book_id),
                 page,
                 percentage: book.map(|b| b.percentage(page)),
             }
@@ -893,6 +943,7 @@ fn view_of(s: &Saved, now: i64) -> BookmarkView {
             story_first_page: b.story().map(|s| s.paper_first),
             story_last_page: b.story().map(|s| s.paper_last),
             checkpoints: b.anchors().len() as u32,
+            book_id: b.book_id,
         }),
         pending_stats: (s.companion.outbox.pending_stats() + in_flight.map_or(0, Outbox::pending_stats)) as u32,
         pending_progress: (s.companion.outbox.pending_progress().len() + in_flight.map_or(0, |o| o.pending_progress().len())) as u32,
@@ -929,7 +980,7 @@ mod tests {
         let path = dir.path().join("syncmark.json").to_string_lossy().into_owned();
 
         let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         app.press_at(Button::Up, T0 + 60).unwrap();
         let view = app.press_at(Button::Up, T0 + 120).unwrap();
         assert_eq!((view.page, view.pending_stats, view.pending_progress), (3, 2, 1));
@@ -955,7 +1006,7 @@ mod tests {
     fn view_summarises_every_slot_and_the_reading_time_to_send() {
         let dir = tempfile::tempdir().unwrap();
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         app.press_at(Button::Up, T0 + 60).unwrap();
         let view = app.press_at(Button::Up, T0 + 150).unwrap();
         assert_eq!(view.pending_reading_seconds, 60 + 90, "the gaps between page turns");
@@ -975,7 +1026,7 @@ mod tests {
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
         assert_eq!(app.select_slot(2).unwrap().slot, 2);
         assert!(app.select_slot(9).is_err());
-        assert!(app.assign_book("nope".into(), "x".into(), 10, 0, None, None).is_err());
+        assert!(app.assign_book("nope".into(), "x".into(), 10, 0, None, None, None).is_err());
     }
 
     #[test]
@@ -983,14 +1034,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
         let story = |first, last| StorySetup { paper_first: first, paper_last: last, ebook_start: 0.125, ebook_end: 0.75 };
-        let view = app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 250)), None).unwrap();
+        let view = app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 250)), None, None).unwrap();
         let book = view.book.unwrap();
         assert_eq!((book.story_first_page, book.story_last_page), (Some(11), Some(250)));
 
         let view = app.set_page(251).unwrap();
         assert_eq!(view.percentage, Some(0.75), "first page after the story = end of the ebook's story");
-        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(250, 11)), None).is_err());
-        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 400)), None).is_err());
+        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(250, 11)), None, None).is_err());
+        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 400)), None, None).is_err());
     }
 
     fn err_text<T>(result: Result<T>) -> String {
@@ -1009,7 +1060,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (app, path) = temp_app(&dir);
         assert!(app.book_settings().is_none());
-        app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story_11_250()), Some("/api/v1/books/7/download".into())).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story_11_250()), Some("/api/v1/books/7/download".into()), Some(7)).unwrap();
         let settings = app.book_settings().unwrap();
         assert_eq!((settings.document.as_str(), settings.title.as_str(), settings.total_pages), (DOC, "Dune", 320));
         assert_eq!(settings.story, Some(story_11_250()));
@@ -1019,16 +1070,43 @@ mod tests {
         // Kept across a reopen.
         drop(app);
         let app = SyncMarkApp::open_at(path, T0).unwrap();
-        assert_eq!(app.book_settings().unwrap().download_url.as_deref(), Some("/api/v1/books/7/download"));
+        let settings = app.book_settings().unwrap();
+        assert_eq!((settings.download_url.as_deref(), settings.book_id), (Some("/api/v1/books/7/download"), Some(7)));
+        let view = app.view();
+        assert_eq!((view.book.unwrap().book_id, view.slots[0].book_id, view.slots[1].book_id), (Some(7), Some(7), None));
         assert!(app.select_slot(1).unwrap().book.is_none());
         assert!(app.book_settings().is_none(), "the current slot's book only");
+    }
+
+    #[test]
+    fn covers_are_cached_next_to_the_state_file_and_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        let covers = dir.path().join("covers");
+        app.assign_book(DOC.into(), "Dune".into(), 320, 0, None, None, Some(7)).unwrap();
+        assert_eq!(app.cover_path(7), None);
+        for id in [7, 8, 9] {
+            crate::covers::refresh(&covers, id, T0, 86_400, |_| {
+                Ok(syncmark_companion::Cover::Image { bytes: vec![1], content_type: "image/jpeg".into(), etag: Some("\"5\"".into()) })
+            })
+            .unwrap();
+        }
+        assert_eq!(app.cover_path(7), Some(covers.join("7-5.jpg").to_string_lossy().into_owned()));
+        // 8 is still in the library, 7 is in a slot, 9 is gone.
+        app.prune_covers(vec![8]).unwrap();
+        assert!(app.cover_path(7).is_some() && app.cover_path(8).is_some() && app.cover_path(9).is_none());
+        // Offline: the cached cover stays.
+        let offline =
+            Connection { server_url: "http://127.0.0.1:9".into(), username: "u".into(), key: "k".into(), device_model: "t".into() };
+        assert!(app.refresh_cover(offline, 7, 0).is_err());
+        assert!(app.cover_path(7).is_some());
     }
 
     #[test]
     fn books_saved_before_download_urls_load_without_one() {
         let dir = tempfile::tempdir().unwrap();
         let (app, path) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 320, 0, None, Some("/d".into())).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 320, 0, None, Some("/d".into()), None).unwrap();
         drop(app);
         // Strip the new fields, as an older app version saved them.
         let json = std::fs::read_to_string(&path).unwrap().replace(r#","download_url":"/d""#, "");
@@ -1043,14 +1121,15 @@ mod tests {
     fn adjusting_sync_keeps_page_and_history_and_queues_the_corrected_position() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story_11_250()), Some("/d".into())).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story_11_250()), Some("/d".into()), None).unwrap();
         app.set_page_at(130, T0 + 10).unwrap();
         app.press_at(Button::Up, T0 + 70).unwrap();
         let before = app.press_at(Button::Up, T0 + 130).unwrap();
         assert_eq!((before.page, before.pending_stats, before.pending_progress), (132, 2, 1));
 
         // Page 131 is where chapter 12 starts in the ebook (60 %), not 43.75 % as the story says.
-        let view = app.update_book_settings(320, 0, Some(story_11_250()), vec![Checkpoint { paper_page: 131, ebook: 0.6 }], None).unwrap();
+        let view =
+            app.update_book_settings(320, 0, Some(story_11_250()), vec![Checkpoint { paper_page: 131, ebook: 0.6 }], None, None).unwrap();
         assert_eq!((view.page, view.pending_stats, view.pending_progress), (132, 2, 1), "page and reading time kept");
         assert_eq!(view.book.as_ref().unwrap().checkpoints, 1);
         let expected = 0.6 + (0.75 - 0.6) / (250.0 - 130.0);
@@ -1075,11 +1154,13 @@ mod tests {
         assert_eq!(app.view().pending_stats, 2);
 
         // Invalid settings change nothing.
-        assert!(app.update_book_settings(320, 0, Some(story_11_250()), vec![Checkpoint { paper_page: 5, ebook: 0.6 }], None).is_err());
+        assert!(app
+            .update_book_settings(320, 0, Some(story_11_250()), vec![Checkpoint { paper_page: 5, ebook: 0.6 }], None, None)
+            .is_err());
         assert_eq!(app.book_settings().unwrap().checkpoints, vec![Checkpoint { paper_page: 200, ebook: 0.7 }]);
 
         // Settings can drop the story and keep checkpoints, and set a download URL.
-        app.update_book_settings(300, 0, None, vec![Checkpoint { paper_page: 151, ebook: 0.25 }], Some("/new".into())).unwrap();
+        app.update_book_settings(300, 0, None, vec![Checkpoint { paper_page: 151, ebook: 0.25 }], Some("/new".into()), None).unwrap();
         let settings = app.book_settings().unwrap();
         assert_eq!((settings.total_pages, settings.story, settings.download_url.as_deref()), (300, None, Some("/new")));
         assert_eq!(app.view().percentage, Some(131.0 / 150.0 * 0.25), "page 132: 131 pages behind, before the checkpoint");
@@ -1089,11 +1170,11 @@ mod tests {
     fn adjusting_sync_needs_a_book_and_a_known_page() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = temp_app(&dir);
-        assert!(app.update_book_settings(300, 0, None, vec![], None).is_err());
+        assert!(app.update_book_settings(300, 0, None, vec![], None, None).is_err());
         assert!(app.add_checkpoint(10, 0.1).is_err());
 
         // A paired bookmark that never synced: the page is unknown, so nothing is queued.
-        app.assign_book(DOC.into(), "Dune".into(), 300, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 300, 0, None, None, None).unwrap();
         app.pair_device("AA".into(), "SyncMark".into()).unwrap();
         let view = app.add_checkpoint(100, 0.5).unwrap();
         assert_eq!(view.pending_progress, 0);
@@ -1135,7 +1216,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (app, path) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         app.pair_device("AA:BB:CC:DD:EE:FF".into(), "SyncMark".into()).unwrap();
 
         // The hardware: 30 page turns a minute apart (more than one Events frame), then Sync.
@@ -1195,7 +1276,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         let mut bookmark = Bookmark::<8>::new(0);
         let mut link = Notifications::default();
         bookmark.handle(Input::Up, 60, &mut NoDisplay, &mut link);
@@ -1257,7 +1338,7 @@ mod tests {
     fn session_starts_on_a_press_or_start_and_lapses_after_the_max_gap() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         assert!(app.view_at(T0).session.is_none());
         assert!(app.press_at(Button::NextSlot, T0 + 1).unwrap().session.is_none(), "changing slot is not reading");
         app.select_slot(0).unwrap();
@@ -1287,7 +1368,7 @@ mod tests {
     fn failed_sync_keeps_everything_queued() {
         let dir = tempfile::tempdir().unwrap();
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         app.press_at(Button::Up, T0 + 60).unwrap();
         let result = app
             .sync_now(Connection {

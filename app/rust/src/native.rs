@@ -34,6 +34,15 @@ pub struct LiveView {
     /// Page times and positions waiting to be sent to BookOrbit.
     pub pending: u32,
     pub hardware_source: bool,
+    /// The book's cached BookOrbit cover (a file path), for the notification's large icon.
+    pub cover_path: Option<String>,
+}
+
+impl LiveView {
+    fn of(app: &SyncMarkApp, view: &BookmarkView) -> Self {
+        let cover_path = view.book.as_ref().and_then(|b| b.book_id).and_then(|id| app.cover_path(id));
+        LiveView { cover_path, ..LiveView::from(view) }
+    }
 }
 
 impl From<&BookmarkView> for LiveView {
@@ -50,6 +59,7 @@ impl From<&BookmarkView> for LiveView {
             ends_at: session.map(|s| s.ends_at),
             pending: v.pending_stats + v.pending_progress,
             hardware_source: v.hardware_source,
+            cover_path: None,
         }
     }
 }
@@ -79,12 +89,12 @@ pub fn run(path: &str, action: Action, now: i64) -> String {
     let outcome = catch_unwind(AssertUnwindSafe(|| apply(path, action, now)))
         .unwrap_or_else(|panic| Err(anyhow!("panic in syncmark: {}", panic_message(&panic))));
     let reply = match outcome {
-        Ok(view) => Reply { live: Some(LiveView::from(&view)), error: None },
+        Ok(live) => Reply { live: Some(live), error: None },
         Err(e) => {
             // Still describe the state when only the action failed (e.g. a press with the hardware
             // as page source), so the caller can refresh what it shows.
             let live =
-                catch_unwind(AssertUnwindSafe(|| SyncMarkApp::open_at(path.to_owned(), now).map(|a| LiveView::from(&a.view_at(now)))))
+                catch_unwind(AssertUnwindSafe(|| SyncMarkApp::open_at(path.to_owned(), now).map(|a| LiveView::of(&a, &a.view_at(now)))))
                     .ok()
                     .and_then(Result::ok);
             Reply { live, error: Some(format!("{e:#}")) }
@@ -93,15 +103,16 @@ pub fn run(path: &str, action: Action, now: i64) -> String {
     serde_json::to_string(&reply).unwrap_or_else(|e| format!(r#"{{"live":null,"error":"{e}"}}"#))
 }
 
-fn apply(path: &str, action: Action, now: i64) -> Result<BookmarkView> {
+fn apply(path: &str, action: Action, now: i64) -> Result<LiveView> {
     let app = SyncMarkApp::open_at(path.to_owned(), now)?;
-    match action {
+    let view = match action {
         Action::View => Ok(app.view_at(now)),
         Action::Turn { forward } => app.press_at(if forward { Button::Up } else { Button::Down }, now),
         Action::SetPage(page) => app.set_page_at(page, now),
         Action::Start => app.start_session_at(now),
         Action::End => app.end_session_at(now),
-    }
+    }?;
+    Ok(LiveView::of(&app, &view))
 }
 
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
@@ -224,7 +235,7 @@ mod tests {
         let path = dir.path().join("syncmark.json");
         // "Dart" holds the app open, as the running Flutter app does.
         let dart = SyncMarkApp::open_at(path.to_string_lossy().into_owned(), T0).unwrap();
-        dart.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        dart.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         // Native spells the path differently; it must still find the same instance.
         let native_path = CString::new(dir.path().join(".").join("syncmark.json").to_string_lossy().into_owned()).unwrap();
 
@@ -268,7 +279,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.json").to_string_lossy().into_owned();
         let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
         run(&path, Action::Start, T0 + 10);
         run(&path, Action::Turn { forward: true }, T0 + 70);
         run(&path, Action::Turn { forward: true }, T0 + 115);

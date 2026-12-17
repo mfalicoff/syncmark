@@ -15,7 +15,7 @@ pub mod virtual_bookmark;
 
 pub use book::{Anchor, Book, BookError, StoryMapping};
 pub use bookorbit::{
-    BookOrbitClient, BookStats, CatalogBook, CatalogFile, CatalogPage, Credentials, DeviceInfo, ProgressSync, ProgressUpdate,
+    BookOrbitClient, BookStats, CatalogBook, CatalogFile, CatalogPage, Cover, Credentials, DeviceInfo, ProgressSync, ProgressUpdate,
     ReadingStatsSync, RemoteProgress, StatsUploadResult, SyncError,
 };
 pub use companion::{Accepted, Companion, CompletedSync, SyncReceiver, UpdateBookError};
