@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../account.dart';
 import '../ble/bookmark_link.dart';
 import '../ble/hardware_sync.dart';
+import '../live/live_reading.dart';
 import '../src/rust/api/syncmark.dart';
 import 'book_picker_screen.dart';
 import 'device_screen.dart';
@@ -17,12 +20,16 @@ class BookmarkScreen extends StatefulWidget {
     required this.account,
     required this.onSignOut,
     this.link = const NoBookmarkLink(),
+    this.live,
   });
 
   final SyncMarkApp app;
   final Account account;
   final VoidCallback onSignOut;
   final BookmarkLink link;
+
+  /// The lock-screen reading controller (iOS Live Activity / Android notification).
+  final LiveReadingController? live;
 
   @override
   State<BookmarkScreen> createState() => _BookmarkScreenState();
@@ -37,6 +44,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     onSynced: _hardwareSynced,
   );
   String? _shownHardwareError;
+  StreamSubscription<void>? _pageEntryRequests;
 
   @override
   void initState() {
@@ -45,6 +53,15 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     _hardware.addListener(_hardwareChanged);
     // While the app is open, keep a connection pending to the paired bookmark.
     _hardware.start();
+    // Upload what is waiting, e.g. lock-screen presses that could not be sent yet.
+    if (_hasPending) WidgetsBinding.instance.addPostFrameCallback((_) => _sync(quiet: true));
+    final live = widget.live;
+    if (live != null) {
+      live.addListener(_liveChanged);
+      _pageEntryRequests = live.pageEntryRequests.listen((_) => _editPage());
+      // Opened from the Live Activity's page: ask for the page straight away.
+      if (live.takePendingPageEntry()) WidgetsBinding.instance.addPostFrameCallback((_) => _editPage());
+    }
   }
 
   @override
@@ -52,7 +69,19 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     _hardware.removeListener(_hardwareChanged);
     _hardware.dispose();
+    widget.live?.removeListener(_liveChanged);
+    _pageEntryRequests?.cancel();
     super.dispose();
+  }
+
+  /// A lock-screen press (or its upload) changed the state.
+  void _liveChanged() {
+    if (mounted) setState(() => _view = widget.app.view());
+  }
+
+  /// Redraw the lock-screen controller after the app changed the state.
+  void _updateLive(SessionView? before) {
+    widget.live?.update(sessionStarted: before == null && _view.session != null);
   }
 
   void _hardwareChanged() {
@@ -78,24 +107,36 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       ),
     );
     if (!mounted) return;
+    final before = _view.session;
     setState(() => _view = widget.app.view());
+    _updateLive(before);
     _hardware.start();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Send what is queued whenever the reader puts the phone away.
+    // Send what is queued whenever the reader puts the phone away, and on coming back (the
+    // lock screen may have recorded presses that could not be sent yet).
     if (state == AppLifecycleState.paused && _hasPending) _sync(quiet: true);
+    if (state == AppLifecycleState.resumed) {
+      setState(() => _view = widget.app.view());
+      // A session may have lapsed while away: this removes the controller.
+      widget.live?.update(sessionStarted: false);
+      if (_hasPending) _sync(quiet: true);
+    }
   }
 
   bool get _hasPending => _view.pendingStats > 0 || _view.pendingProgress > 0;
 
   void _apply(BookmarkView Function() action) {
+    final before = _view.session;
     try {
       setState(() => _view = action());
     } catch (e) {
       _message('$e');
+      return;
     }
+    _updateLive(before);
   }
 
   void _press(Button button) {
@@ -128,6 +169,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
           _syncing = false;
           _view = widget.app.view();
         });
+        _updateLive(_view.session);
       }
     }
   }
@@ -147,29 +189,59 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
         builder: (_) => BookPickerScreen(app: widget.app, account: widget.account),
       ),
     );
-    if (picked != null) setState(() => _view = picked);
+    if (picked != null) {
+      final before = _view.session;
+      setState(() => _view = picked);
+      _updateLive(before);
+    }
   }
 
   Future<void> _editPage() async {
-    final controller = TextEditingController(text: '${_view.page}');
+    if (_editingPage || _view.hardwareSource || !mounted) return;
+    _editingPage = true;
     final page = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Go to page'),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          autofocus: true,
-          decoration: const InputDecoration(helperText: 'Jumps are not counted as reading time'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(controller.text)), child: const Text('Go')),
-        ],
-      ),
+      builder: (_) => _PageDialog(page: _view.page),
     );
-    controller.dispose();
-    if (page != null && page > 0) _apply(() => widget.app.setPage(page: page));
+    _editingPage = false;
+    if (page != null && page > 0) {
+      _apply(() => widget.app.setPage(page: page));
+      // A typed page is progress: send it now rather than when the app is put away.
+      if (_hasPending) _sync(quiet: true);
+    }
+  }
+
+  bool _editingPage = false;
+
+  /// The reading session: what the lock-screen controller shows.
+  Widget _sessionRow() {
+    final session = _view.session;
+    if (session == null) {
+      return Center(
+        child: OutlinedButton.icon(
+          key: const Key('start-reading'),
+          onPressed: () => _apply(widget.app.startSession),
+          icon: const Icon(Icons.play_arrow),
+          label: const Text('Start reading'),
+        ),
+      );
+    }
+    final started = DateTime.fromMillisecondsSinceEpoch(session.startedAt.toInt() * 1000);
+    final time = TimeOfDay.fromDateTime(started).format(context);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.timer_outlined, size: 18),
+        const SizedBox(width: 4),
+        Text('Reading since $time', key: const Key('session')),
+        const SizedBox(width: 8),
+        TextButton(
+          key: const Key('end-reading'),
+          onPressed: () => _apply(widget.app.endSession),
+          child: const Text('End'),
+        ),
+      ],
+    );
   }
 
   void _message(String text) {
@@ -269,6 +341,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
                   ),
                 ),
               ),
+              if (!_view.hardwareSource) ...[_sessionRow(), const SizedBox(height: 8)],
               if (_view.hardwareSource)
                 _hardwareCard()
               else
@@ -320,4 +393,43 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       ),
     );
   }
+}
+
+/// "Go to page". Owns its text controller, so it outlives the closing animation.
+class _PageDialog extends StatefulWidget {
+  const _PageDialog({required this.page});
+
+  final int page;
+
+  @override
+  State<_PageDialog> createState() => _PageDialogState();
+}
+
+class _PageDialogState extends State<_PageDialog> {
+  late final _controller = TextEditingController(text: '${widget.page}');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _go() => Navigator.pop(context, int.tryParse(_controller.text.trim()));
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Go to page'),
+    content: TextField(
+      key: const Key('page-entry'),
+      controller: _controller,
+      keyboardType: TextInputType.number,
+      autofocus: true,
+      onSubmitted: (_) => _go(),
+      decoration: const InputDecoration(helperText: 'Jumps are not counted as reading time'),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _go, child: const Text('Go')),
+    ],
+  );
 }

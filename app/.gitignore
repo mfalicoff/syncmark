@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Written by `nix develop .#android` (writable integration_test for Gradle 9 on Nix).
+pubspec_overrides.yaml
