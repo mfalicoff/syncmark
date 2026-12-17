@@ -53,46 +53,10 @@ class _BookPickerScreenState extends State<BookPickerScreen> {
   }
 
   Future<void> _choose(CatalogEntry entry) async {
-    final pages = TextEditingController();
-    final current = TextEditingController();
     final result = await showDialog<(int, int?)>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(entry.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: pages,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Pages in your paper copy',
-                helperText: 'The last numbered page',
-              ),
-            ),
-            TextField(
-              controller: current,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Page you are on (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final total = int.tryParse(pages.text);
-              if (total == null || total < 1) return;
-              Navigator.pop(context, (total, int.tryParse(current.text)));
-            },
-            child: const Text('Use this book'),
-          ),
-        ],
-      ),
+      builder: (context) => _PagesDialog(title: entry.title),
     );
-    pages.dispose();
-    current.dispose();
     if (result == null || !mounted) return;
     try {
       var view = widget.app.assignBook(
@@ -141,6 +105,66 @@ class _BookPickerScreenState extends State<BookPickerScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Asks for the paper copy's page count and, optionally, the current page. It owns its text
+/// controllers so they live until the dialog has finished closing.
+class _PagesDialog extends StatefulWidget {
+  const _PagesDialog({required this.title});
+
+  final String title;
+
+  @override
+  State<_PagesDialog> createState() => _PagesDialogState();
+}
+
+class _PagesDialogState extends State<_PagesDialog> {
+  final _pages = TextEditingController();
+  final _current = TextEditingController();
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    _current.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _pages,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Pages in your paper copy',
+              helperText: 'The last numbered page',
+            ),
+          ),
+          TextField(
+            controller: _current,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Page you are on (optional)'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            final total = int.tryParse(_pages.text);
+            if (total == null || total < 1) return;
+            Navigator.pop(context, (total, int.tryParse(_current.text)));
+          },
+          child: const Text('Use this book'),
+        ),
+      ],
     );
   }
 }

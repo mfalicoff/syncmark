@@ -21,3 +21,25 @@ Findings so far (BookOrbit 3.13.0): a percentage-only update moves the web reade
 the chapter containing that point, and a newer push wins over the reader's own saved position.
 Page-stats uploads become reading sessions and count towards the dashboard's weekly time and
 streak.
+
+## The app on a simulator
+
+`e2e/app_sim.sh` runs the real Flutter app on the iOS Simulator (macOS with Xcode, podman or
+Docker) against the same throwaway BookOrbit:
+
+```sh
+e2e/app_sim.sh              # integration test: sign in, pick the test book, read 3 pages, sync
+e2e/app_sim.sh run          # launch the app to try by hand (prints the login; BookOrbit stays up)
+REUSE=1 e2e/app_sim.sh      # reuse a BookOrbit that is already up; KEEP=1 leaves it up after
+SIM="iPhone 17" e2e/app_sim.sh
+PLATFORM=android e2e/app_sim.sh   # a running Android emulator; BookOrbit at 10.0.2.2 (untested)
+```
+
+`app/integration_test/bookorbit_test.dart` loads the Rust library bundled in the app (not the
+host build), drives the UI, then checks BookOrbit's kosync position and the admin API's reading
+time directly. It needs about 20 s on the simulator after the build. Bluetooth is not covered:
+simulators have no radio, so the app runs without a bookmark link.
+
+The script runs Flutter with Apple's toolchain first on `PATH` and a minimal environment, because
+inside `nix develop` Nix's clang wrapper, `SDKROOT` and `CC`/`LD` break Xcode and Rust iOS builds.
+Run it from any shell; it starts the podman machine if needed.

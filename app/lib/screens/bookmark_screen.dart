@@ -151,24 +151,10 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
   }
 
   Future<void> _editPage() async {
-    final controller = TextEditingController(text: '${_view.page}');
     final page = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Go to page'),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          autofocus: true,
-          decoration: const InputDecoration(helperText: 'Jumps are not counted as reading time'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(controller.text)), child: const Text('Go')),
-        ],
-      ),
+      builder: (context) => _GoToPageDialog(page: _view.page),
     );
-    controller.dispose();
     if (page != null && page > 0) _apply(() => widget.app.setPage(page: page));
   }
 
@@ -318,6 +304,44 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Asks for a page to jump to. It owns its text controller so the controller lives until the
+/// dialog has finished closing.
+class _GoToPageDialog extends StatefulWidget {
+  const _GoToPageDialog({required this.page});
+
+  final int page;
+
+  @override
+  State<_GoToPageDialog> createState() => _GoToPageDialogState();
+}
+
+class _GoToPageDialogState extends State<_GoToPageDialog> {
+  late final _controller = TextEditingController(text: '${widget.page}');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Go to page'),
+      content: TextField(
+        controller: _controller,
+        keyboardType: TextInputType.number,
+        autofocus: true,
+        decoration: const InputDecoration(helperText: 'Jumps are not counted as reading time'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(_controller.text)), child: const Text('Go')),
+      ],
     );
   }
 }
