@@ -166,8 +166,12 @@ void main() {
     await tester.pump();
 
     expect(connection.written, [
+      [2, 5, 0, ...'Dune'.codeUnits],
+      [2, 5, 1],
+      [2, 5, 2],
+      [2, 5, 3],
       [2, 3, 2, 0],
-    ], reason: 'Ack 2, encoded by Rust');
+    ], reason: 'every slot\'s title, then Ack 2, encoded by Rust');
     expect(connection.disconnected, isTrue);
     expect(pageShown(tester), '42', reason: "the hardware's page");
     final view = app.view();

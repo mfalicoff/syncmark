@@ -20,3 +20,35 @@ pub fn log(level: &str, args: core::fmt::Arguments<'_>) {
     let _ = line.push_str("\r\n");
     esp_println::print!("{}", line.as_str());
 }
+
+/// DIAGNOSTIC (temporary): forwards the `log` crate (TrouBLE's SMP trace) into these lines.
+struct Forward;
+
+impl log::Log for Forward {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        let t = m.target();
+        if t.starts_with("trouble_host::security_manager") || t.starts_with("trouble_host::connection") {
+            true
+        } else if t.starts_with("trouble_host") {
+            m.level() <= log::Level::Info
+        } else {
+            m.level() <= log::Level::Warn
+        }
+    }
+    fn log(&self, r: &log::Record<'_>) {
+        if self.enabled(r.metadata()) {
+            log(r.level().as_str(), format_args!("{}: {}", r.target(), r.args()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+static FORWARD: Forward = Forward;
+
+pub fn init_forward() {
+    // SAFETY: called once, first thing in `main`, before any other task runs.
+    unsafe {
+        let _ = log::set_logger_racy(&FORWARD);
+        log::set_max_level_racy(log::LevelFilter::Trace);
+    }
+}

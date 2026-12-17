@@ -48,7 +48,9 @@ embedded-hal-bus = { version = "0.3", features = ["async"] }
 embedded-storage = "0.3"
 embedded-storage-async = "0.4"
 sequential-storage = "8"
-trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool", "default-packet-pool-mtu-251"] }
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool", "default-packet-pool-mtu-251", "log"] }
+# DIAGNOSTIC (temporary): TrouBLE's own log lines, forwarded to textlog.
+log = "0.4"
 bt-hci = { version = "0.10", default-features = false }
 nb = "1"
 static_cell = "2"

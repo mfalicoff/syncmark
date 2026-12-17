@@ -37,9 +37,22 @@ pub async fn task(analog: &'static SharedAnalog, mut power_button: Input<'static
     // A power button still held from the boot that it caused must be let go first.
     let mut power_armed = power_button.is_high();
     let mut next = Instant::now();
+    // Diagnostics: the raw readings whenever a ladder changes band, and every few seconds.
+    let mut last_keys = (None, None);
+    let mut last_heartbeat = Instant::now();
+    info!("buttons: polling ladders");
     loop {
         let (raw1, raw2) = analog.lock().await.ladders();
         let now_ms = clock::now_ms();
+        let keys = (ladder::ladder1(raw1), ladder::ladder2(raw2));
+        if keys != last_keys {
+            info!("buttons: raw {} {} -> {:?} {:?}", raw1, raw2, keys.0, keys.1);
+            last_keys = keys;
+        }
+        if last_heartbeat.elapsed() >= Duration::from_secs(5) {
+            info!("buttons: idle raw {} {}, power {}", raw1, raw2, if power_button.is_low() { "down" } else { "up" });
+            last_heartbeat = Instant::now();
+        }
         if let Some(state) = debouncer.sample(ladder::state(raw1, raw2)) {
             for (i, &down) in state.iter().enumerate() {
                 if down == held[i] {
@@ -49,11 +62,13 @@ pub async fn task(analog: &'static SharedAnalog, mut power_button: Input<'static
                 let button = BUTTONS[i];
                 let input = if down { decoder.press(button, now_ms) } else { decoder.release(button, now_ms) };
                 if let Some(input) = input {
+                    info!("buttons: {:?}", input);
                     EVENTS.send(AppEvent::Input(input)).await;
                 }
             }
         }
         while let Some(input) = decoder.tick(now_ms) {
+            info!("buttons: {:?}", input);
             EVENTS.send(AppEvent::Input(input)).await;
         }
 

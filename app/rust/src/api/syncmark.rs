@@ -16,7 +16,7 @@ use syncmark_companion::virtual_bookmark::VirtualBookmarkState;
 use syncmark_companion::{
     Anchor, Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, StoryMapping, SyncReceiver, VirtualBookmark,
 };
-use syncmark_core::protocol::{self, Control};
+use syncmark_core::protocol::{self, Control, Title};
 use syncmark_core::{Input, SLOTS};
 
 use crate::session::ReadingSession;
@@ -170,6 +170,10 @@ pub struct FrameOutcome {
     /// Write these bytes to the bookmark's `control` characteristic (with response), then
     /// disconnect: an Ack once the sync is saved, or SyncFailed. `None`: wait for more frames.
     pub control: Option<Vec<u8>>,
+    /// Write each of these to `control` first (with response), when the sync succeeded: the
+    /// title of every slot's book, for the bookmark's screen. A bookmark too old to know them
+    /// rejects the writes; carry on with `control` regardless.
+    pub titles: Vec<Vec<u8>>,
     /// Set when the sync completed and was saved.
     pub summary: Option<HardwareSyncSummary>,
     /// Why the sync failed (`control` is then SyncFailed).
@@ -831,11 +835,16 @@ impl SyncMarkApp {
     }
 
     fn receive_frame_at(&self, frame: &[u8], now: i64) -> FrameOutcome {
-        let failed = |error: String| FrameOutcome { control: Some(control_bytes(Control::SyncFailed)), summary: None, error: Some(error) };
+        let failed = |error: String| FrameOutcome {
+            control: Some(control_bytes(Control::SyncFailed)),
+            titles: Vec::new(),
+            summary: None,
+            error: Some(error),
+        };
         // Bind first: a guard in the match scrutinee would live through the arms.
         let received = self.receiver().receive(frame);
         let completed = match received {
-            Ok(None) => return FrameOutcome { control: None, summary: None, error: None },
+            Ok(None) => return FrameOutcome { control: None, titles: Vec::new(), summary: None, error: None },
             Ok(Some(completed)) => completed,
             Err(e) => {
                 *self.receiver() = SyncReceiver::default();
@@ -863,8 +872,16 @@ impl SyncMarkApp {
             (s.companion, s.device) = before;
             return failed(format!("{e:#}"));
         }
+        let titles = (0..SLOTS as u8)
+            .map(|slot| {
+                let title = s.companion.book(slot).map_or(Title::empty(slot), |b| Title::new(slot, &b.title));
+                let mut buf = [0u8; protocol::MAX_CONTROL];
+                title.encode(&mut buf).to_vec()
+            })
+            .collect();
         FrameOutcome {
             control: Some(control_bytes(Control::Ack { count: accepted.ack })),
+            titles,
             summary: Some(HardwareSyncSummary {
                 events: completed.events.len() as u32,
                 stats_queued: accepted.stats_queued as u32,
@@ -1237,7 +1254,14 @@ mod tests {
         assert!(outcomes.iter().all(|o| o.control.is_none() && o.error.is_none()));
         assert!(last.error.is_none(), "{:?}", last.error);
         let summary = last.summary.unwrap();
-        assert_eq!((summary.events, summary.stats_queued, summary.battery_mv), (31, 31, Some(3900)));
+        // 30 pages read; the 5 s between the last turn and the Sync ended in no page turn, so they
+        // are not reading (see syncmark_companion::reading).
+        assert_eq!((summary.events, summary.stats_queued, summary.battery_mv), (31, 30, Some(3900)));
+
+        // Every slot's title goes along: the book in slot 1, empty for the others.
+        let titles: Vec<Title> = last.titles.iter().map(|t| Title::decode(t).unwrap()).collect();
+        assert_eq!(titles.iter().map(|t| (t.slot, t.as_str())).collect::<Vec<_>>(), [(0, "Dune"), (1, ""), (2, ""), (3, "")]);
+        assert!(outcomes.iter().all(|o| o.titles.is_empty()), "only with the answer");
 
         // Back on the bookmark: the Ack clears what was synced.
         let control = Control::decode(&last.control.unwrap()).unwrap();
@@ -1249,7 +1273,7 @@ mod tests {
         drop(app);
         let app = SyncMarkApp::open_at(path, T0 + 20_000).unwrap();
         let view = app.view();
-        assert_eq!((view.pending_stats, view.pending_progress), (31, 1));
+        assert_eq!((view.pending_stats, view.pending_progress), (30, 1));
         assert!(view.hardware_source);
         assert_eq!(view.page, 31, "the hardware's page, not the on-screen bookmark's");
         let device = view.device.unwrap();

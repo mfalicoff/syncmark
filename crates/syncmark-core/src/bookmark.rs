@@ -137,12 +137,41 @@ impl<const N: usize> Bookmark<N> {
     /// which the companion learns from the reset count in the next status frame.
     pub fn after_reset(saved: &Saved<'_>) -> Self {
         let mut bookmark = Self::restore(saved.pages, saved.slot, saved.page_since_s);
-        bookmark.dropped = saved.dropped;
-        bookmark.resets = saved.resets.saturating_add(1);
-        for event in saved.events {
-            bookmark.restore_event(*event);
-        }
+        bookmark.reset_from(saved);
         bookmark
+    }
+
+    /// The same bookmark as `Bookmark::new(0)`, built at compile time. For a `static` that
+    /// [`Self::reset_from`] then restores in place: with a large `N` the bookmark is too big to
+    /// build on a small stack and move into place (the ESP32-C3 has about 96 KiB of stack).
+    pub const fn empty() -> Self {
+        Self {
+            pages: [1; SLOTS],
+            slot: 0,
+            page_since_s: 0,
+            log: [EMPTY_EVENT; N],
+            log_len: 0,
+            dropped: 0,
+            sync: SyncStatus::Idle,
+            resets: 0,
+            battery_mv: 0,
+        }
+    }
+
+    /// [`Self::after_reset`] in place: afterwards `self` equals `Bookmark::after_reset(saved)`,
+    /// without a second copy of the log on the stack.
+    pub fn reset_from(&mut self, saved: &Saved<'_>) {
+        self.pages = saved.pages.map(|p| p.clamp(1, MAX_PAGE));
+        self.slot = saved.slot % SLOTS as u8;
+        self.page_since_s = saved.page_since_s;
+        self.log_len = 0;
+        self.dropped = saved.dropped;
+        self.sync = SyncStatus::Idle;
+        self.resets = saved.resets.saturating_add(1);
+        self.battery_mv = 0;
+        for event in saved.events {
+            self.restore_event(*event);
+        }
     }
 
     /// Append one saved event, oldest first, to a bookmark just built by [`Self::after_reset`]
@@ -526,6 +555,26 @@ mod tests {
         let bm = Bookmark::<3>::after_reset(&saved);
         assert_eq!(bm.pending().iter().map(|e| e.page).collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(bm.screen().dropped, 2);
+    }
+
+    #[test]
+    fn empty_and_reset_from_match_new_and_after_reset() {
+        let fresh = Bookmark::<3>::empty();
+        assert_eq!((fresh.saved(), fresh.screen()), (Bookmark::<3>::new(0).saved(), Bookmark::<3>::new(0).screen()));
+
+        let events: Vec<PageEvent> =
+            (0..5).map(|n| PageEvent { slot: 1, page: n + 1, start_s: u32::from(n) * 10, duration_s: 10 }).collect();
+        let saved = Saved { pages: [0, 9, 1, 1], slot: 5, page_since_s: 50, resets: 2, dropped: 1, events: &events };
+        let rebuilt = Bookmark::<3>::after_reset(&saved);
+        // Reset a used bookmark in place: nothing of its previous state may survive.
+        let (mut in_place, mut d, mut l) = rig::<3>();
+        for t in 1..=4 {
+            in_place.handle(Input::Up, t * 10, &mut d, &mut l);
+        }
+        in_place.set_battery_mv(3700);
+        in_place.reset_from(&saved);
+        assert_eq!((in_place.saved(), in_place.screen()), (rebuilt.saved(), rebuilt.screen()));
+        assert_eq!(in_place.clock_floor(), rebuilt.clock_floor());
     }
 
     #[test]

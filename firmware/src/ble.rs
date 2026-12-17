@@ -6,7 +6,8 @@
 //!
 //! - `frames` (notify): Status then Events frames of `syncmark_core::protocol`, one per
 //!   notification;
-//! - `control` (write with response): one `protocol::Control` message (Ack / SyncFailed).
+//! - `control` (write with response): one `protocol::Control` message (Ack / SyncFailed), and
+//!   before it a `protocol::Title` per slot (the book names the bookmark shows).
 //!
 //! Both require an authenticated (passkey-paired) encrypted link at the ATT level, and on top
 //! of that `syncmark_core::pairing::LinkGuard` only lets the *bonded* phone sync: frames are
@@ -30,7 +31,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use static_cell::StaticCell;
 use syncmark_core::pairing::{LinkEvent, LinkGuard, Mode, Verdict};
 use syncmark_core::persist::BondRecord;
-use syncmark_core::protocol::{self, Control, MAX_FRAME};
+use syncmark_core::protocol::{self, Control, MAX_FRAME, Title};
 use syncmark_display::{Link, Pairing};
 use trouble_host::prelude::*;
 use trouble_host::{BondInformation, Identity, IdentityResolvingKey, LongTermKey};
@@ -42,6 +43,8 @@ use crate::app::{AppEvent, EVENTS, PAIR_REQUEST, SESSION, SYNC_REQUEST, SharedBo
 pub const ADVERTISE_FOR: Duration = Duration::from_secs(60);
 /// After connecting, how long the phone has to subscribe to `frames` (sync mode).
 const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// After the phone's answer, how long to keep the link up so its Write Response goes out.
+const ANSWER_GRACE: Duration = Duration::from_millis(300);
 /// In pairing mode the reader also has to type the passkey.
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(60);
 /// After the last frame, how long the phone has to answer on `control`.
@@ -154,6 +157,11 @@ pub async fn task(
                 Ok(Ok(conn)) => {
                     report(Link::Connected).await;
                     let outcome = session(stack, &server, &conn, bookmark, mode).await;
+                    if outcome.control.is_some() {
+                        // Let the controller send the Write Response to the phone's answer
+                        // before the link goes down.
+                        Timer::after(ANSWER_GRACE).await;
+                    }
                     conn.raw().disconnect();
                     outcome
                 }
@@ -285,6 +293,12 @@ impl Outcome {
     }
 }
 
+/// A message the phone wrote to `control`.
+enum Written {
+    Control(Control),
+    Title(Title),
+}
+
 /// One connection: security, then (once authorized and subscribed) a sync.
 async fn session(
     stack: &BleStack,
@@ -300,12 +314,17 @@ async fn session(
     if conn.raw().set_phy(stack, PhyKind::Le2M).await.is_err() {
         warn!("ble: 2M PHY refused");
     }
-    // Only pairing mode may create a bond. A Security Request asks the phone to encrypt with its
-    // bond (sync) or to pair (pairing mode) straight away rather than on its first ATT error.
+    // Only pairing mode may create a bond.
     if conn.raw().set_bondable(mode == Mode::Pairing).is_err() {
         warn!("ble: set_bondable failed");
     }
-    if conn.raw().request_security().is_err() {
+    // Pairing mode: a Security Request makes the phone pair straight away rather than on its
+    // first ATT error. Sync mode sends none: the bonded phone encrypts with its bond on its own
+    // (the characteristics need an authenticated link). A Security Request there starts
+    // TrouBLE's pairing state machine, which reports the phone's bonded re-encryption as
+    // `PairingComplete` (no `Encrypted` with the stored bond), and the guard rejected every
+    // sync as "pairing outside pairing mode" (seen on an X4 with an iPhone).
+    if mode == Mode::Pairing && conn.raw().request_security().is_err() {
         warn!("ble: security request failed");
     }
 
@@ -313,6 +332,11 @@ async fn session(
     let paired = Cell::new(false);
     let sync_started = Cell::new(false);
     let subscribed: Signal<NoopRawMutex, ()> = Signal::new();
+    // The phone wrote the `frames` CCCD on this connection. TrouBLE keeps a bonded phone's CCCD
+    // across connections, so `should_notify` is already true when it reconnects, before the app
+    // has discovered the service and listens; frames sent then are lost (every sync after the
+    // first failed). Wait for the app's own subscribe write instead.
+    let subscribe_written = Cell::new(false);
     let answer: Signal<NoopRawMutex, Control> = Signal::new();
 
     // Runs until the phone disconnects or the guard rejects the link; returns why.
@@ -343,22 +367,40 @@ async fn session(
                 }
                 GattConnectionEvent::BondLost => Some(LinkEvent::BondLost),
                 GattConnectionEvent::Gatt { event } => {
+                    if let GattEvent::Write(write) = &event
+                        && Some(write.handle()) == server.syncmark.frames.cccd_handle
+                    {
+                        subscribe_written.set(true);
+                    }
                     let control = match &event {
                         GattEvent::Write(write) if write.handle() == server.syncmark.control.handle => {
-                            Some(write.with_data(|_, data| Control::decode(data)))
+                            Some(write.with_data(|_, data| match Title::decode(data) {
+                                Ok(title) => Ok(Written::Title(title)),
+                                Err(_) => Control::decode(data).map(Written::Control),
+                            }))
                         }
                         _ => None,
                     };
                     let authorized = guard.get().authorized();
+                    // Signalled only after the Write Response is queued: the answer ends the
+                    // sync, `select` then drops this loop and the link is closed, and a response
+                    // still pending was lost (iOS reported the Ack write as failed although the
+                    // bookmark had taken it).
+                    let mut answered = None;
+                    let mut titled = None;
                     let reply = match control {
                         // The ATT permission already demands an authenticated link; only the
-                        // bonded phone (or the one just paired) may answer a sync.
+                        // bonded phone (or the one just paired) may answer a sync or name books.
                         Some(_) if !authorized => event.reject(AttErrorCode::INSUFFICIENT_AUTHENTICATION),
-                        Some(Ok(control)) => {
+                        Some(Ok(Written::Title(title))) => {
+                            titled = Some(title);
+                            event.accept()
+                        }
+                        Some(Ok(Written::Control(control))) => {
                             // Only an answer to a sync that started counts (the app's pairing step
                             // writes SyncFailed just to trigger pairing on iOS).
                             if sync_started.get() {
-                                answer.signal(control);
+                                answered = Some(control);
                             }
                             event.accept()
                         }
@@ -367,6 +409,12 @@ async fn session(
                     };
                     if let Ok(reply) = reply {
                         reply.send().await;
+                    }
+                    if let Some(title) = titled {
+                        EVENTS.send(AppEvent::Title(title)).await;
+                    }
+                    if let Some(control) = answered {
+                        answer.signal(control);
                     }
                     None
                 }
@@ -383,7 +431,7 @@ async fn session(
                     Verdict::StoreBond | Verdict::Wait => {}
                 }
             }
-            if guard.get().authorized() && server.syncmark.frames.should_notify(conn) {
+            if subscribe_written.get() && guard.get().authorized() && server.syncmark.frames.should_notify(conn) {
                 subscribed.signal(());
             }
         }

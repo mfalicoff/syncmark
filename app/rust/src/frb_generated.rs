@@ -1329,9 +1329,10 @@ impl SseDecode for crate::api::syncmark::FrameOutcome {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_control = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_titles = <Vec<Vec<u8>>>::sse_decode(deserializer);
         let mut var_summary = <Option<crate::api::syncmark::HardwareSyncSummary>>::sse_decode(deserializer);
         let mut var_error = <Option<String>>::sse_decode(deserializer);
-        return crate::api::syncmark::FrameOutcome { control: var_control, summary: var_summary, error: var_error };
+        return crate::api::syncmark::FrameOutcome { control: var_control, titles: var_titles, summary: var_summary, error: var_error };
     }
 }
 
@@ -1429,6 +1430,18 @@ impl SseDecode for Vec<crate::api::syncmark::Checkpoint> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::syncmark::Checkpoint>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<Vec<u8>>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2000,8 +2013,13 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::EbookOutline> for c
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::syncmark::FrameOutcome {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [self.control.into_into_dart().into_dart(), self.summary.into_into_dart().into_dart(), self.error.into_into_dart().into_dart()]
-            .into_dart()
+        [
+            self.control.into_into_dart().into_dart(),
+            self.titles.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+        ]
+        .into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::FrameOutcome {}
@@ -2324,6 +2342,7 @@ impl SseEncode for crate::api::syncmark::FrameOutcome {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<Vec<u8>>>::sse_encode(self.control, serializer);
+        <Vec<Vec<u8>>>::sse_encode(self.titles, serializer);
         <Option<crate::api::syncmark::HardwareSyncSummary>>::sse_encode(self.summary, serializer);
         <Option<String>>::sse_encode(self.error, serializer);
     }
@@ -2401,6 +2420,16 @@ impl SseEncode for Vec<crate::api::syncmark::Checkpoint> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::syncmark::Checkpoint>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<Vec<u8>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <Vec<u8>>::sse_encode(item, serializer);
         }
     }
 }

@@ -26,7 +26,8 @@ use sequential_storage::cache::page_states::ArrayPageStates;
 use sequential_storage::map::{MapConfig, MapStorage};
 use sequential_storage::queue::{QueueConfig, QueueStorage};
 use syncmark_core::persist::{self, BondRecord, HEADER_LEN, LogDiff, StoredLog};
-use syncmark_core::{Bookmark, PageEvent, Saved};
+use syncmark_core::protocol::{MAX_CONTROL, Title};
+use syncmark_core::{Bookmark, PageEvent, SLOTS, Saved};
 
 use crate::board;
 
@@ -40,6 +41,8 @@ const PAGE_SIZE: u32 = syncmark_core::layout::PAGE;
 const QUEUE_PAGES: usize = (QUEUE_SIZE / PAGE_SIZE) as usize;
 const HEADER_KEY: u8 = 1;
 const BOND_KEY: u8 = 2;
+/// One map item per slot: the book's title (`TITLE_KEY + slot`).
+const TITLE_KEY: u8 = 16;
 
 pub type FlashMutex<F> = Mutex<CriticalSectionRawMutex, F>;
 type Part<F> = Partition<'static, CriticalSectionRawMutex, F>;
@@ -52,7 +55,8 @@ pub struct Storage<F: MultiwriteNorFlash + 'static> {
     map: MapStorage<u8, Part<F>, MapCache>,
     stored: StoredLog,
     header: Option<[u8; HEADER_LEN]>,
-    /// Big enough for the largest map item (the bond) plus sequential-storage's overhead.
+    /// Big enough for the largest map item (a title, `protocol::MAX_CONTROL`) plus
+    /// sequential-storage's overhead.
     buf: [u8; 64],
 }
 
@@ -128,6 +132,38 @@ impl<F: MultiwriteNorFlash + 'static> Storage<F> {
     pub async fn clear_bond(&mut self) {
         if let Err(e) = self.map.remove_item(&mut self.buf, &BOND_KEY).await {
             warn!("storage: bond erase failed ({})", err(&e));
+        }
+    }
+
+    /// The book titles the companion sent, per slot (empty where none).
+    pub async fn load_titles(&mut self) -> [Title; SLOTS] {
+        let mut titles = core::array::from_fn(|slot| Title::empty(slot as u8));
+        for (slot, title) in titles.iter_mut().enumerate() {
+            match self.map.fetch_item::<&[u8]>(&mut self.buf, &(TITLE_KEY + slot as u8)).await {
+                Ok(Some(bytes)) => {
+                    if let Ok(saved) = Title::decode(bytes) {
+                        *title = saved;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => warn!("storage: title unreadable ({})", err(&e)),
+            }
+        }
+        titles
+    }
+
+    /// Remember a slot's title (stored as its protocol message; removed when empty).
+    pub async fn save_title(&mut self, title: &Title) {
+        let key = TITLE_KEY + title.slot;
+        let result = if title.is_empty() {
+            self.map.remove_item(&mut self.buf, &key).await
+        } else {
+            let mut msg = [0u8; MAX_CONTROL];
+            let bytes = title.encode(&mut msg);
+            self.map.store_item(&mut self.buf, &key, &bytes).await
+        };
+        if let Err(e) = result {
+            warn!("storage: title write failed ({})", err(&e));
         }
     }
 

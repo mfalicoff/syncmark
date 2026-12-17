@@ -79,6 +79,7 @@ pub static BOOKMARK: OnceLock<&'static SharedBookmark> = OnceLock::new();
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    textlog::init_forward();
 
     // First of all keep the battery switched on (GPIO13 high), as CrossPoint does.
     let latch = Output::new(p.GPIO13, Level::High, OutputConfig::default());
@@ -120,16 +121,16 @@ async fn main(spawner: Spawner) {
     let header = storage.load_header().await;
     let bond = storage.load_bond().await;
     info!("paired phone: {}", if bond.is_some() { "yes" } else { "none" });
-    static SHARED: StaticCell<SharedBookmark> = StaticCell::new();
-    let bookmark: &'static SharedBookmark = SHARED.init_with(|| {
-        Mutex::new(match &header {
-            Some(saved) => Bookmark::after_reset(saved),
-            None => Bookmark::new(0),
-        })
-    });
+    // The bookmark (~48 KiB) is built in its static, not on the stack: building it in this
+    // task and moving it overflowed the C3's ~96 KiB stack before `esp_hal::init` returned.
+    static SHARED: SharedBookmark = Mutex::new(Bookmark::empty());
+    let bookmark: &'static SharedBookmark = &SHARED;
     let _ = BOOKMARK.init(bookmark);
     {
         let mut bm = bookmark.lock().await;
+        if let Some(saved) = &header {
+            bm.reset_from(saved);
+        }
         let events = storage.load_events(&mut bm).await;
         clock::set_floor(bm.clock_floor());
         let screen = bm.screen();

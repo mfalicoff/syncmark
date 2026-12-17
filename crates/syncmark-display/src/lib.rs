@@ -26,6 +26,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use syncmark_core::refresh::Refresh;
+use syncmark_core::protocol::Title;
 use syncmark_core::{Screen, SyncStatus};
 
 pub const WIDTH: u32 = 200;
@@ -167,6 +168,9 @@ pub struct View {
     pub link: Link,
     /// Show the pairing screen instead of the page.
     pub pairing: Option<Pairing>,
+    /// The current slot's book, as the companion last sent it (empty: not known). Only the
+    /// X4 screen has room for it.
+    pub title: Title,
 }
 
 /// Battery level in percent from a single-cell LiPo voltage (rough resting-voltage curve;
@@ -461,6 +465,7 @@ mod tests {
             battery_mv: 0,
             link: Link::Off,
             pairing: None,
+            title: Title::empty(0),
         }
     }
 

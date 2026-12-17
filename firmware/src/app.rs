@@ -20,8 +20,8 @@ use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use syncmark_core::persist::BondRecord;
-use syncmark_core::protocol::Control;
-use syncmark_core::{Bookmark, Display, Input, Screen, SyncSession, Transmitter};
+use syncmark_core::protocol::{Control, Title};
+use syncmark_core::{Bookmark, Display, Input, SLOTS, Screen, SyncSession, Transmitter};
 use syncmark_display::{Link, Pairing, View};
 
 use crate::battery::Battery;
@@ -46,6 +46,8 @@ pub enum AppEvent {
     Control(Control),
     /// Show the pairing screen (`None`: back to the page).
     Pairing(Option<Pairing>),
+    /// The companion sent a slot's book title: save it and show it.
+    Title(Title),
     /// A phone paired (authenticated, bonding): save its keys.
     #[cfg_attr(feature = "sim", allow(dead_code, reason = "the simulation has no radio to pair over"))]
     Bonded(BondRecord),
@@ -78,11 +80,13 @@ struct Status {
     link: Link,
     battery_mv: u16,
     pairing: Option<Pairing>,
+    titles: [Title; SLOTS],
 }
 
 #[embassy_executor::task]
 pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>, mut battery: Battery) {
-    let mut status = Status { link: Link::Off, battery_mv: battery.read_mv().await, pairing: None };
+    let titles = storage.load_titles().await;
+    let mut status = Status { link: Link::Off, battery_mv: battery.read_mv().await, pairing: None, titles };
     show(&*bookmark.lock().await, status);
 
     loop {
@@ -123,6 +127,16 @@ pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>
                 show(&*bookmark.lock().await, status);
                 continue;
             }
+            AppEvent::Title(title) => {
+                let slot = usize::from(title.slot);
+                if slot < SLOTS && status.titles[slot] != title {
+                    status.titles[slot] = title;
+                    storage.save_title(&title).await;
+                    info!("title: slot {} \"{}\"", slot + 1, title.as_str());
+                    show(&*bookmark.lock().await, status);
+                }
+                continue;
+            }
             AppEvent::Bonded(bond) => {
                 storage.save_bond(&bond).await;
                 info!("pair: bond saved");
@@ -158,5 +172,7 @@ pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>
 }
 
 fn show(bookmark: &Bookmark<LOG_LEN>, status: Status) {
-    display::VIEW.signal(View { screen: bookmark.screen(), battery_mv: status.battery_mv, link: status.link, pairing: status.pairing });
+    let screen = bookmark.screen();
+    let title = status.titles.get(usize::from(screen.slot)).copied().unwrap_or(Title::empty(screen.slot));
+    display::VIEW.signal(View { screen, battery_mv: status.battery_mv, link: status.link, pairing: status.pairing, title });
 }

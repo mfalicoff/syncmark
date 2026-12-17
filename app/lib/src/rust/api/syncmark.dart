@@ -503,16 +503,27 @@ class FrameOutcome {
   /// disconnect: an Ack once the sync is saved, or SyncFailed. `None`: wait for more frames.
   final Uint8List? control;
 
+  /// Write each of these to `control` first (with response), when the sync succeeded: the
+  /// title of every slot's book, for the bookmark's screen. A bookmark too old to know them
+  /// rejects the writes; carry on with `control` regardless.
+  final List<Uint8List> titles;
+
   /// Set when the sync completed and was saved.
   final HardwareSyncSummary? summary;
 
   /// Why the sync failed (`control` is then SyncFailed).
   final String? error;
 
-  const FrameOutcome({this.control, this.summary, this.error});
+  const FrameOutcome({
+    this.control,
+    required this.titles,
+    this.summary,
+    this.error,
+  });
 
   @override
-  int get hashCode => control.hashCode ^ summary.hashCode ^ error.hashCode;
+  int get hashCode =>
+      control.hashCode ^ titles.hashCode ^ summary.hashCode ^ error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -520,6 +531,7 @@ class FrameOutcome {
       other is FrameOutcome &&
           runtimeType == other.runtimeType &&
           control == other.control &&
+          titles == other.titles &&
           summary == other.summary &&
           error == other.error;
 }

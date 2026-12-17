@@ -123,6 +123,7 @@ class HardwareSyncController extends ChangeNotifier {
               done.complete(
                 FrameOutcome(
                   control: syncFailedControl(),
+                  titles: const [],
                   error: e is TimeoutException ? 'The bookmark stopped sending' : '$e',
                 ),
               );
@@ -136,6 +137,15 @@ class HardwareSyncController extends ChangeNotifier {
       final outcome = await done.future;
       // Not awaited: cancelling may wait for the platform; the answer should go out first.
       unawaited(sub.cancel());
+      // The book titles first, for the bookmark's screen. Firmware from before titles rejects
+      // them; that must not cost the sync, so stop sending them and answer as usual.
+      for (final title in outcome.titles) {
+        try {
+          await connection.writeControl(title);
+        } catch (_) {
+          break;
+        }
+      }
       try {
         await connection.writeControl(outcome.control!);
       } catch (e) {

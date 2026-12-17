@@ -10,8 +10,8 @@
 //!   which is CrossPoint's. **Unverified on a device**: if the screen comes out upside down,
 //!   swap to CrossPoint's `PortraitInverted` mapping `(799 - y, x)` in [`Portrait`].
 //! - [`render`]: the page screen and the pairing screen, laid out for the bigger panel: the page
-//!   number as 250 px tall seven-segment digits, slot, battery (icon and percent), sync status,
-//!   pending count, and two help lines naming the board's buttons ([`Labels`]).
+//!   number as 230 px tall seven-segment digits, slot and a small battery, the sync status and
+//!   what to do next in plain words, and each button's job drawn next to it ([`Labels`]).
 //!
 //! Text uses the 10 x 20 font of the small screen, drawn 2x or 3x ([`Scaled`]): the X4 is about
 //! 220 dpi, where 20 px is only 2.3 mm.
@@ -24,7 +24,9 @@ use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Baseline, Text};
 
 use crate::heapless_str::Str;
-use crate::{Bitmap, DigitSize, Pairing, View, battery_percent, digit_rects, pairing_texts, status_text};
+use syncmark_core::SyncStatus;
+
+use crate::{Bitmap, DigitSize, Link, Pairing, View, battery_percent, digit_rects, pairing_texts, status_text};
 
 /// The panel as the controller sees it (landscape).
 pub const NATIVE_WIDTH: u32 = 800;
@@ -109,21 +111,29 @@ impl<T: DrawTarget<Color = BinaryColor>> DrawTarget for Scaled<'_, T> {
     }
 }
 
-/// Board-specific words on the screen: the X4's buttons are named, not drawn.
+/// Board-specific words on the screen: what each physical button does, drawn next to it.
 #[derive(Clone, Copy, Debug)]
 pub struct Labels {
     /// "No phone paired": how to start pairing (each at most 22 characters).
     pub pair_hint: [&'static str; 2],
-    /// Two help lines at the bottom of the page screen (each at most 46 characters).
-    pub help: [&'static str; 2],
+    /// The front buttons, left to right (each at most 5 characters); "" for an unused button.
+    pub front: [&'static str; 4],
+    /// A second, small line under a front label (each at most 10 characters), e.g. the hold
+    /// action.
+    pub front_hold: [&'static str; 4],
+    /// The side buttons on the right edge, top to bottom (each at most 4 characters).
+    pub side: [&'static str; 2],
 }
 
-/// The Xteink X4's button names (firmware-esp's mapping, see its README): Right or Side Down
-/// turn to the next page, Left or Side Up to the previous one, Confirm syncs (hold: next book),
-/// and the pairing chord is one "next" and one "back" button on different resistor ladders.
+/// The Xteink X4 (firmware-esp's mapping, see its README). Front, left to right: Back (unused),
+/// Confirm (sync; hold: next book), Left (previous page), Right (next page). Side: Side Up
+/// (previous), Side Down (next). The pairing chord is one "next" and one "back" button on
+/// different resistor ladders: Right + Side Up.
 pub const X4_LABELS: Labels = Labels {
-    pair_hint: ["Hold RIGHT + SIDE UP", "for 5 s to pair"],
-    help: ["RIGHT/SIDE DOWN: next  LEFT/SIDE UP: back", "CONFIRM: sync  hold CONFIRM 1 s: next book"],
+    pair_hint: ["Hold NEXT and the", "upper side key 5 s"],
+    front: ["", "SYNC", "PREV", "NEXT"],
+    front_hold: ["", "hold: book", "", ""],
+    side: ["PREV", "NEXT"],
 };
 
 /// Where things are, in portrait coordinates (480 x 800).
@@ -132,33 +142,46 @@ pub mod layout {
     use embedded_graphics::primitives::Rectangle;
 
     pub const MARGIN: i32 = 16;
-    /// Slot / title and battery.
+    /// Slot and battery (small), then the book.
     pub const TOP_BAR: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(480, 96));
-    pub const TOP_TEXT_Y: i32 = 28;
+    pub const TOP_TEXT_Y: i32 = 12;
+    /// The book, 2x.
+    pub const TITLE_Y: i32 = 44;
     pub const RULE_TOP: i32 = 96;
-    pub const BATTERY: Rectangle = Rectangle::new(Point::new(374, 28), Size::new(76, 40));
+    /// A small battery icon at the top right, its percent left of it.
+    pub const BATTERY: Rectangle = Rectangle::new(Point::new(424, 13), Size::new(34, 18));
     /// "PAGE" above the digits.
-    pub const PAGE_LABEL_Y: i32 = 128;
-    /// The page number: up to four 100 x 250 digits.
-    pub const DIGITS: Rectangle = Rectangle::new(Point::new(0, 190), Size::new(480, 250));
-    pub const DIGIT_W: u32 = 100;
-    pub const DIGIT_H: u32 = 250;
-    pub const DIGIT_GAP: u32 = 16;
-    pub const SEGMENT: u32 = 24;
+    pub const PAGE_LABEL_Y: i32 = 120;
+    /// The page number: up to four 84 x 230 digits, clear of the side-button labels.
+    pub const DIGITS: Rectangle = Rectangle::new(Point::new(0, 170), Size::new(480, 230));
+    pub const DIGIT_W: u32 = 84;
+    pub const DIGIT_H: u32 = 230;
+    pub const DIGIT_GAP: u32 = 12;
+    pub const SEGMENT: u32 = 21;
     /// Pairing screen: instructions, then six 60 x 130 passkey digits.
     pub const PAIR_TEXT: Rectangle = Rectangle::new(Point::new(0, 140), Size::new(480, 140));
-    pub const PASSKEY: Rectangle = Rectangle::new(Point::new(0, 320), Size::new(480, 130));
+    pub const PASSKEY: Rectangle = Rectangle::new(Point::new(0, 290), Size::new(480, 130));
     pub const PASSKEY_DIGIT_W: u32 = 60;
     pub const PASSKEY_DIGIT_H: u32 = 130;
     pub const PASSKEY_GAP: u32 = 16;
     pub const PASSKEY_SEGMENT: u32 = 14;
-    /// Status (3x text) and pending count (2x).
-    pub const RULE_BOTTOM: i32 = 600;
-    pub const STATUS: Rectangle = Rectangle::new(Point::new(0, 620), Size::new(480, 64));
-    pub const PENDING: Rectangle = Rectangle::new(Point::new(0, 694), Size::new(480, 44));
-    /// Two lines of 1x help text.
-    pub const RULE_HELP: i32 = 748;
-    pub const HELP: Rectangle = Rectangle::new(Point::new(0, 754), Size::new(480, 46));
+    /// Status (3x), what to do next (two 2x lines), events waiting (2x).
+    pub const RULE_BOTTOM: i32 = 440;
+    /// The status stays left of the side-button labels.
+    pub const STATUS: Rectangle = Rectangle::new(Point::new(0, 460), Size::new(420, 60));
+    pub const NEXT_STEP: Rectangle = Rectangle::new(Point::new(0, 540), Size::new(480, 84));
+    pub const PENDING: Rectangle = Rectangle::new(Point::new(0, 644), Size::new(480, 40));
+    /// Labels for the front buttons, each centred above its button.
+    pub const RULE_HINTS: i32 = 716;
+    pub const HINTS: Rectangle = Rectangle::new(Point::new(0, 720), Size::new(480, 80));
+    /// Centres of the four front buttons, left to right (CrossPoint's button-hint positions,
+    /// x 25 / 130 / 245 / 350, 106 wide). **Unverified on a device.**
+    pub const FRONT_X: [i32; 4] = [78, 183, 298, 403];
+    pub const FRONT_W: u32 = 100;
+    /// Centres of the side buttons, top to bottom, on the right edge. Started from CrossPoint's
+    /// side hints (y 384 / 462), moved up 12 px to match the keys on a device (24 was too far).
+    pub const SIDE_Y: [i32; 2] = [372, 450];
+    pub const SIDE_TAB: Size = Size::new(6, 70);
 }
 
 const PAGE_DIGIT: DigitSize = DigitSize { width: layout::DIGIT_W, height: layout::DIGIT_H, stroke: layout::SEGMENT };
@@ -189,45 +212,65 @@ fn rule<D: DrawTarget<Color = BinaryColor>>(d: &mut D, y: i32) {
     Rectangle::new(Point::new(0, y), Size::new(WIDTH, 4)).into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(d).ok();
 }
 
+/// What the reader should do next, two lines of at most 22 characters (2x text).
+pub fn next_step(view: &View) -> [&'static str; 2] {
+    match (view.link, view.screen.sync) {
+        (Link::Searching, _) => ["Open the SyncMark", "app on your phone"],
+        (_, SyncStatus::Syncing) | (Link::Connected, _) => ["", ""],
+        (_, SyncStatus::Failed) => ["Press SYNC to", "try again"],
+        (_, SyncStatus::Synced) => ["Timing from here.", "Done? NEXT, then SYNC"],
+        (Link::Off, SyncStatus::Idle) if view.screen.pending > 0 => ["On your page?", "Press SYNC to save"],
+        (Link::Off, SyncStatus::Idle) => ["Start reading:", "press SYNC"],
+    }
+}
+
 /// Draw `view` on a white `fb`, in portrait.
 pub fn render(view: &View, fb: &mut Framebuffer, labels: &Labels) {
     fb.clear_white();
     let mut d = Portrait(fb);
     let mut line = Str::<24>::new();
-    let right = WIDTH as i32 - layout::MARGIN;
     let mid = WIDTH as i32 / 2;
 
     if let Some(pairing) = view.pairing {
         render_pairing(&mut d, view, pairing, labels);
-        draw_help(&mut d, labels);
         return;
     }
 
-    // Top bar: slot, battery percent and icon.
-    line.push_fmt(format_args!("BOOK {}", view.screen.slot + 1));
-    text(&mut d, line.as_str(), layout::MARGIN, layout::TOP_TEXT_Y, 2, Align::Left);
+    // Top bar: slot and battery small, then the book's title (or the slot, if no title).
+    line.push_fmt(format_args!("BOOK {} OF {}", view.screen.slot + 1, syncmark_core::SLOTS));
+    text(&mut d, line.as_str(), layout::MARGIN, layout::TOP_TEXT_Y, 1, Align::Left);
     draw_battery(&mut d, view.battery_mv);
+    if view.title.is_empty() {
+        line.clear();
+        line.push_fmt(format_args!("BOOK {}", view.screen.slot + 1));
+        text(&mut d, line.as_str(), layout::MARGIN, layout::TITLE_Y, 2, Align::Left);
+    } else {
+        draw_title(&mut d, view.title.as_str());
+    }
     rule(&mut d, layout::RULE_TOP);
 
     // The page number.
     text(&mut d, "PAGE", mid, layout::PAGE_LABEL_Y, 2, Align::Center);
     draw_number(&mut d, view.screen.page);
 
-    // Status and pending events.
+    // Status, what to do next, events waiting.
     rule(&mut d, layout::RULE_BOTTOM);
     text(&mut d, status_text(view), layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
+    let [step1, step2] = next_step(view);
+    text(&mut d, step1, layout::MARGIN, layout::NEXT_STEP.top_left.y, 2, Align::Left);
+    text(&mut d, step2, layout::MARGIN, layout::NEXT_STEP.top_left.y + 44, 2, Align::Left);
     if view.screen.pending > 0 {
         line.clear();
         let marker = if view.screen.dropped > 0 { "!" } else { "" };
         line.push_fmt(format_args!("{}{} TO SYNC", marker, view.screen.pending));
-        text(&mut d, line.as_str(), right, layout::PENDING.top_left.y, 2, Align::Right);
+        text(&mut d, line.as_str(), layout::MARGIN, layout::PENDING.top_left.y, 2, Align::Left);
     }
-    draw_help(&mut d, labels);
+    draw_hints(&mut d, labels);
 }
 
 fn render_pairing(d: &mut Portrait<'_>, view: &View, pairing: Pairing, labels: &Labels) {
     let mid = WIDTH as i32 / 2;
-    text(d, "PAIR PHONE", layout::MARGIN, layout::TOP_TEXT_Y, 2, Align::Left);
+    text(d, "PAIR PHONE", layout::MARGIN, layout::TITLE_Y, 2, Align::Left);
     draw_battery(d, view.battery_mv);
     rule(d, layout::RULE_TOP);
 
@@ -248,21 +291,65 @@ fn render_pairing(d: &mut Portrait<'_>, view: &View, pairing: Pairing, labels: &
 
     rule(d, layout::RULE_BOTTOM);
     text(d, status, layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
+    // The gesture names buttons by what they do: show which is which.
+    if pairing == Pairing::NotPaired {
+        draw_hints(d, labels);
+    }
 }
 
-fn draw_help(d: &mut Portrait<'_>, labels: &Labels) {
-    rule(d, layout::RULE_HELP);
-    let y = layout::HELP.top_left.y;
-    text(d, labels.help[0], layout::MARGIN, y, 1, Align::Left);
-    text(d, labels.help[1], layout::MARGIN, y + 22, 1, Align::Left);
+/// Characters of 2x text across the screen inside the margins.
+const TITLE_CHARS: usize = ((WIDTH - 2 * layout::MARGIN as u32) / 20) as usize;
+
+/// The title at 2x, cut with "..." at a word boundary when it does not fit on one line.
+fn draw_title(d: &mut Portrait<'_>, title: &str) {
+    let shown = if title.len() <= TITLE_CHARS {
+        title
+    } else {
+        let room = &title[..TITLE_CHARS - 3];
+        let cut = room.rfind(' ').filter(|&i| i >= room.len() / 2).unwrap_or(room.len());
+        &room[..cut]
+    };
+    text(d, shown, layout::MARGIN, layout::TITLE_Y, 2, Align::Left);
+    if shown.len() < title.len() {
+        text(d, "...", layout::MARGIN + shown.len() as i32 * 20, layout::TITLE_Y, 2, Align::Left);
+    }
 }
 
-/// Battery: percent (2x text) left of an outlined icon filled with the charge.
+/// Each button's job next to it: front labels above the front buttons, side labels at the
+/// right edge beside the side buttons, each marked with a short tab.
+fn draw_hints(d: &mut Portrait<'_>, labels: &Labels) {
+    let ink = PrimitiveStyle::with_fill(BinaryColor::On);
+    rule(d, layout::RULE_HINTS);
+    let y = layout::HINTS.top_left.y;
+    for ((&x, label), hold) in layout::FRONT_X.iter().zip(labels.front).zip(labels.front_hold) {
+        if label.is_empty() {
+            continue;
+        }
+        text(d, label, x, y + 8, 2, Align::Center);
+        text(d, hold, x, y + 50, 1, Align::Center);
+        // A tab pointing down at the button.
+        Rectangle::new(Point::new(x - layout::FRONT_W as i32 / 2, HEIGHT as i32 - 6), Size::new(layout::FRONT_W, 6))
+            .into_styled(ink)
+            .draw(d)
+            .ok();
+    }
+    let right = WIDTH as i32;
+    for (&y, label) in layout::SIDE_Y.iter().zip(labels.side) {
+        if label.is_empty() {
+            continue;
+        }
+        let tab = layout::SIDE_TAB;
+        Rectangle::new(Point::new(right - tab.width as i32, y - tab.height as i32 / 2), tab).into_styled(ink).draw(d).ok();
+        text(d, label, right - tab.width as i32 - 4, y - 10, 1, Align::Right);
+    }
+}
+
+/// Battery: a small outlined icon filled with the charge, the percent (1x) left of it.
 fn draw_battery(d: &mut Portrait<'_>, mv: u16) {
     let ink = BinaryColor::On;
     let body = layout::BATTERY;
-    body.into_styled(PrimitiveStyle::with_stroke(ink, 4)).draw(d).ok();
-    Rectangle::new(Point::new(body.top_left.x + body.size.width as i32, body.top_left.y + 12), Size::new(6, 16))
+    body.into_styled(PrimitiveStyle::with_stroke(ink, 2)).draw(d).ok();
+    Rectangle::new(Point::new(body.top_left.x + body.size.width as i32, body.top_left.y + 5), Size::new(3, 8))
         .into_styled(PrimitiveStyle::with_fill(ink))
         .draw(d)
         .ok();
@@ -270,15 +357,15 @@ fn draw_battery(d: &mut Portrait<'_>, mv: u16) {
         return;
     }
     let percent = battery_percent(mv);
-    let inner_w = body.size.width - 12;
+    let inner_w = body.size.width - 8;
     let level = (u32::from(percent) * inner_w).div_ceil(100);
-    Rectangle::new(body.top_left + Point::new(6, 6), Size::new(level, body.size.height - 12))
+    Rectangle::new(body.top_left + Point::new(4, 4), Size::new(level, body.size.height - 8))
         .into_styled(PrimitiveStyle::with_fill(ink))
         .draw(d)
         .ok();
     let mut line = Str::<8>::new();
     line.push_fmt(format_args!("{}%", percent));
-    text(d, line.as_str(), body.top_left.x - 12, layout::TOP_TEXT_Y, 2, Align::Right);
+    text(d, line.as_str(), body.top_left.x - 8, layout::TOP_TEXT_Y, 1, Align::Right);
 }
 
 fn draw_digits(d: &mut Portrait<'_>, digits: &[u8], y: i32, size: DigitSize, gap: u32) {
@@ -328,16 +415,27 @@ mod tests {
     use std::string::String;
     use std::vec::Vec;
 
+    use syncmark_core::protocol::Title;
     use syncmark_core::{MAX_PAGE, Screen, SyncStatus};
 
     use super::*;
     use crate::Link;
 
-    const LABELS: Labels =
-        Labels { pair_hint: ["Hold RIGHT + SIDE UP", "5 s to pair"], help: ["help line one", "help line two"] };
+    const LABELS: Labels = Labels {
+        pair_hint: ["Hold NEXT and the", "upper side key 5 s"],
+        front: ["", "SYNC", "PREV", "NEXT"],
+        front_hold: ["", "hold: book", "", ""],
+        side: ["PREV", "NEXT"],
+    };
 
     fn view(page: u16) -> View {
-        View { screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 }, battery_mv: 0, link: Link::Off, pairing: None }
+        View {
+            screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 },
+            battery_mv: 0,
+            link: Link::Off,
+            pairing: None,
+            title: Title::empty(0),
+        }
     }
 
     fn rendered(v: &View) -> Box<Framebuffer> {
@@ -412,10 +510,12 @@ mod tests {
     fn four_digit_page_fills_the_digit_area_and_nothing_else_around_it() {
         let fb = rendered(&view(8888));
         let ink = black_in(&fb, layout::DIGITS);
-        // An 8 lights all seven segments: much more than half of each 100 x 250 box.
-        assert!(ink > 4 * 12_000, "{ink}\n{}", ascii(&fb));
-        let above = black_in(&fb, Rectangle::new(Point::new(0, 172), Size::new(WIDTH, 16)));
-        let below = black_in(&fb, Rectangle::new(Point::new(0, 442), Size::new(WIDTH, 150)));
+        // An 8 lights all seven segments: well over a third of each 84 x 230 box.
+        assert!(ink > 4 * 7_000, "{ink}\n{}", ascii(&fb));
+        // Between "PAGE" and the digits, and between the digits and the status rule (the side
+        // labels' tabs at the right edge excluded).
+        let above = black_in(&fb, Rectangle::new(Point::new(0, 162), Size::new(WIDTH, 6)));
+        let below = black_in(&fb, Rectangle::new(Point::new(0, 402), Size::new(WIDTH - 60, 36)));
         assert_eq!(above + below, 0, "{}", ascii(&fb));
         assert!(!is_black(&fb, 8, 300) && !is_black(&fb, 472, 300), "margins stay white");
         const { assert!(4 * layout::DIGIT_W + 3 * layout::DIGIT_GAP <= WIDTH - 2 * layout::MARGIN as u32) };
@@ -455,11 +555,12 @@ mod tests {
     }
 
     #[test]
-    fn slot_status_pending_and_help_are_drawn_where_expected() {
+    fn slot_status_next_step_pending_and_hints_are_drawn_where_expected() {
         let base = rendered(&view(5));
         assert_eq!(black_in(&base, layout::STATUS), 0, "idle: no status");
+        assert!(black_in(&base, layout::NEXT_STEP) > 0, "idle: how to start");
         assert_eq!(black_in(&base, layout::PENDING), 0, "nothing pending");
-        assert!(black_in(&base, layout::HELP) > 0, "help lines");
+        assert!(black_in(&base, layout::HINTS) > 0, "button labels");
 
         let mut v = view(5);
         v.screen.slot = 3;
@@ -480,9 +581,54 @@ mod tests {
     }
 
     #[test]
+    fn title_replaces_the_slot_name_and_long_ones_are_cut() {
+        let title_line = Rectangle::new(Point::new(0, layout::TITLE_Y), Size::new(WIDTH, 40));
+        let slot_only = rendered(&view(5));
+        let mut v = view(5);
+        v.title = Title::new(0, "The Will of the Many");
+        let with_title = rendered(&v);
+        assert!(black_in(&with_title, title_line) > black_in(&slot_only, title_line));
+        // Nothing drawn past the right margin, however long.
+        v.title = Title::new(0, "The Absolutely Unreasonably Long Title of a Book");
+        let long = rendered(&v);
+        let past = Rectangle::new(Point::new(WIDTH as i32 - layout::MARGIN, layout::TITLE_Y), Size::new(layout::MARGIN as u32, 40));
+        assert_eq!(black_in(&long, past), 0);
+    }
+
+    #[test]
+    fn next_step_follows_the_reading_flow() {
+        let mut v = view(5);
+        assert_eq!(next_step(&v), ["Start reading:", "press SYNC"]);
+        v.screen.sync = SyncStatus::Synced;
+        assert_eq!(next_step(&v)[1], "Done? NEXT, then SYNC");
+        v.screen.sync = SyncStatus::Idle;
+        v.screen.pending = 3;
+        assert_eq!(next_step(&v), ["On your page?", "Press SYNC to save"]);
+    }
+
+    #[test]
+    fn each_label_sits_by_its_button() {
+        let fb = rendered(&view(5));
+        let hint_y = layout::HINTS.top_left.y;
+        for (i, &x) in layout::FRONT_X.iter().enumerate() {
+            let column = Rectangle::new(Point::new(x - 40, hint_y), Size::new(80, 70));
+            assert_eq!(black_in(&fb, column) > 0, !LABELS.front[i].is_empty(), "front button {i}");
+        }
+        for &y in &layout::SIDE_Y {
+            let beside = Rectangle::new(Point::new(WIDTH as i32 - 50, y - 12), Size::new(50, 24));
+            assert!(black_in(&fb, beside) > 0, "side button at {y}");
+        }
+        // Four digits stay clear of the side labels.
+        let fb = rendered(&view(MAX_PAGE));
+        let side_strip = Rectangle::new(Point::new(WIDTH as i32 - 52, layout::DIGITS.top_left.y), Size::new(52, layout::DIGIT_H));
+        let labels_only = rendered(&view(1));
+        assert_eq!(black_in(&fb, side_strip), black_in(&labels_only, side_strip));
+    }
+
+    #[test]
     fn battery_icon_and_percent() {
-        let inside = Rectangle::new(layout::BATTERY.top_left + Point::new(6, 6), layout::BATTERY.size - Size::new(12, 12));
-        let percent_area = Rectangle::new(Point::new(240, layout::TOP_TEXT_Y), Size::new(120, 40));
+        let inside = Rectangle::new(layout::BATTERY.top_left + Point::new(4, 4), layout::BATTERY.size - Size::new(8, 8));
+        let percent_area = Rectangle::new(Point::new(340, layout::TOP_TEXT_Y), Size::new(76, 20));
         let mut v = view(1);
         let unknown = rendered(&v);
         v.battery_mv = 3700;
@@ -582,13 +728,87 @@ mod tests {
 
     #[test]
     fn label_lengths_fit() {
-        for labels in [LABELS, X4_LABELS] {
-            for s in labels.pair_hint {
-                assert!(s.len() * 20 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
-            }
-            for s in labels.help {
-                assert!(s.len() * 10 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
+        for s in X4_LABELS.pair_hint {
+            assert!(s.len() * 20 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
+        }
+        for s in X4_LABELS.front {
+            assert!(s.len() * 20 <= layout::FRONT_W as usize, "{s}");
+        }
+        for s in X4_LABELS.front_hold {
+            assert!(s.len() * 10 <= layout::FRONT_W as usize + 8, "{s}");
+        }
+        for s in X4_LABELS.side {
+            assert!(s.len() <= 4, "{s}");
+        }
+        let states = [SyncStatus::Idle, SyncStatus::Syncing, SyncStatus::Synced, SyncStatus::Failed];
+        for link in [Link::Off, Link::Searching, Link::Connected] {
+            for sync in states {
+                for pending in [0, 1] {
+                    let mut v = view(1);
+                    (v.link, v.screen.sync, v.screen.pending) = (link, sync, pending);
+                    for s in next_step(&v) {
+                        assert!(s.len() * 20 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
+                    }
+                }
             }
         }
+    }
+
+    /// `SCREEN426_BMP=dir cargo test -p syncmark-display screen426_bmp -- --ignored` writes the
+    /// X4 screens as 1-bit BMP images (portrait) into `dir`.
+    #[test]
+    #[ignore = "writes preview images"]
+    fn screen426_bmp() {
+        let dir = std::env::var("SCREEN426_BMP").expect("SCREEN426_BMP=<dir>");
+        let mut shots: Vec<(&str, View)> = Vec::new();
+        let mut v = view(57);
+        v.battery_mv = 3850;
+        v.screen.slot = 1;
+        v.title = Title::new(1, "The Will of the Many");
+        shots.push(("idle", v));
+        v.screen.sync = SyncStatus::Synced;
+        shots.push(("synced", v));
+        v.screen.sync = SyncStatus::Idle;
+        v.screen.page = 77;
+        v.screen.pending = 21;
+        shots.push(("clicked", v));
+        v.pairing = Some(Pairing::NotPaired);
+        shots.push(("not-paired", v));
+        for (name, v) in shots {
+            let mut fb = Box::new(Framebuffer::white());
+            render(&v, &mut fb, &X4_LABELS);
+            std::fs::write(std::format!("{dir}/{name}.bmp"), bmp(&fb)).unwrap();
+        }
+    }
+
+    /// A 1-bit portrait BMP.
+    fn bmp(fb: &Framebuffer) -> Vec<u8> {
+        let row = (WIDTH as usize).div_ceil(32) * 4;
+        let data = row * HEIGHT as usize;
+        let mut out = Vec::new();
+        let le32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+        out.extend_from_slice(b"BM");
+        le32(&mut out, (62 + data) as u32);
+        le32(&mut out, 0);
+        le32(&mut out, 62);
+        le32(&mut out, 40);
+        le32(&mut out, WIDTH);
+        le32(&mut out, HEIGHT);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        for v in [0, data as u32, 2835, 2835, 2, 2] {
+            le32(&mut out, v);
+        }
+        out.extend_from_slice(&[0, 0, 0, 0, 255, 255, 255, 0]);
+        for y in (0..HEIGHT).rev() {
+            let mut bytes = std::vec![0u8; row];
+            for x in 0..WIDTH {
+                if !is_black(fb, x, y) {
+                    bytes[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+            }
+            out.extend_from_slice(&bytes);
+        }
+        out
     }
 }

@@ -27,13 +27,17 @@ const KIND_STATUS: u8 = 1;
 const KIND_EVENTS: u8 = 2;
 const KIND_ACK: u8 = 3;
 const KIND_SYNC_FAILED: u8 = 4;
+const KIND_TITLE: u8 = 5;
 const EVENT_LEN: usize = 11;
 const EVENTS_HEADER: usize = 3;
 pub const EVENTS_PER_FRAME: usize = (MAX_FRAME - EVENTS_HEADER) / EVENT_LEN;
 /// Length of a Status frame, the smallest notification payload a sync needs.
 pub const STATUS_LEN: usize = 2 + 1 + 2 * SLOTS + 4 + 2 + 2 + 1 + 2;
-/// Longest [`Control`] message.
-pub const MAX_CONTROL: usize = 4;
+/// Longest book title a [`Title`] carries, in characters.
+pub const TITLE_MAX: usize = 40;
+/// Longest message the companion writes to the bookmark's control characteristic: a [`Title`]
+/// (a [`Control`] takes at most 4 bytes).
+pub const MAX_CONTROL: usize = 3 + TITLE_MAX;
 
 /// How many events fit in one Events frame when a notification carries at most `max_payload`
 /// bytes (ATT MTU - 3). `None` if not even a Status frame fits.
@@ -232,9 +236,124 @@ impl Control {
     }
 }
 
+/// The title of the book in one slot, written by the companion to the bookmark's control
+/// characteristic before its [`Control`] answer, so the bookmark can show it. Printable ASCII
+/// only (the bookmark's font); an empty title means the slot has no book.
+///
+/// Layout: version, kind, slot, then the title's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Title {
+    pub slot: u8,
+    len: u8,
+    bytes: [u8; TITLE_MAX],
+}
+
+impl Title {
+    pub const fn empty(slot: u8) -> Self {
+        Self { slot, len: 0, bytes: [0; TITLE_MAX] }
+    }
+
+    /// `text` reduced to what the bookmark's ASCII font can show: curly quotes and dashes become
+    /// their ASCII forms, any other non-ASCII character `?`, runs of whitespace one space, and
+    /// the result is cut to [`TITLE_MAX`] characters.
+    pub fn new(slot: u8, text: &str) -> Self {
+        let mut title = Self::empty(slot);
+        let mut last_space = true;
+        for c in text.chars() {
+            if usize::from(title.len) == TITLE_MAX {
+                break;
+            }
+            let b = match c {
+                c if c.is_whitespace() => b' ',
+                c if c.is_ascii() && !c.is_ascii_control() => c as u8,
+                '\u{2018}' | '\u{2019}' => b'\'',
+                '\u{201c}' | '\u{201d}' => b'"',
+                '\u{2013}' | '\u{2014}' => b'-',
+                _ => b'?',
+            };
+            if b == b' ' && last_space {
+                continue;
+            }
+            last_space = b == b' ';
+            title.bytes[usize::from(title.len)] = b;
+            title.len += 1;
+        }
+        // Bytes past `len` stay zero, so equal titles compare equal.
+        while title.len > 0 && title.bytes[usize::from(title.len) - 1] == b' ' {
+            title.len -= 1;
+            title.bytes[usize::from(title.len)] = 0;
+        }
+        title
+    }
+
+    pub fn as_str(&self) -> &str {
+        // Only printable ASCII is ever stored.
+        core::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn encode<'a>(&self, buf: &'a mut [u8; MAX_CONTROL]) -> &'a [u8] {
+        let len = usize::from(self.len);
+        buf[0] = VERSION;
+        buf[1] = KIND_TITLE;
+        buf[2] = self.slot;
+        buf[3..3 + len].copy_from_slice(&self.bytes[..len]);
+        &buf[..3 + len]
+    }
+
+    /// A Title message; [`DecodeError::UnknownKind`] for any other message (try [`Control`]).
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let [version, kind, ref body @ ..] = *bytes else { return Err(DecodeError::TooShort) };
+        if version != VERSION {
+            return Err(DecodeError::UnsupportedVersion(version));
+        }
+        if kind != KIND_TITLE {
+            return Err(DecodeError::UnknownKind(kind));
+        }
+        let [slot, ref text @ ..] = *body else { return Err(DecodeError::TooShort) };
+        if usize::from(slot) >= SLOTS || text.len() > TITLE_MAX || !text.iter().all(|b| (0x20..0x7f).contains(b)) {
+            return Err(DecodeError::BadLength);
+        }
+        let mut title = Self::empty(slot);
+        title.bytes[..text.len()].copy_from_slice(text);
+        title.len = text.len() as u8;
+        Ok(title)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_round_trips_and_is_reduced_to_ascii() {
+        let t = Title::new(2, "  The  Will\tof the Many  ");
+        assert_eq!(t.as_str(), "The Will of the Many");
+        let mut buf = [0; MAX_CONTROL];
+        let bytes = t.encode(&mut buf);
+        assert_eq!(&bytes[..3], &[VERSION, KIND_TITLE, 2]);
+        assert_eq!(Title::decode(bytes), Ok(t));
+        assert_eq!(Title::new(0, "Caf\u{e9} \u{2014} L\u{2019}\u{e9}t\u{e9}").as_str(), "Caf? - L'?t?");
+        let long = Title::new(0, &"x".repeat(100));
+        assert_eq!(long.as_str().len(), TITLE_MAX);
+        assert_eq!(Title::decode(long.encode(&mut buf)), Ok(long));
+        assert!(Title::new(1, "").is_empty());
+        assert_eq!(Title::decode(Title::empty(3).encode(&mut buf)), Ok(Title::empty(3)));
+    }
+
+    #[test]
+    fn title_and_control_keep_apart() {
+        let mut buf = [0; MAX_CONTROL];
+        let ack = Control::Ack { count: 3 }.encode(&mut buf).to_vec();
+        assert_eq!(Title::decode(&ack), Err(DecodeError::UnknownKind(KIND_ACK)));
+        let title = Title::new(0, "Dune").encode(&mut buf).to_vec();
+        assert_eq!(Control::decode(&title), Err(DecodeError::UnknownKind(KIND_TITLE)));
+        assert_eq!(Title::decode(&[VERSION, KIND_TITLE, 4]), Err(DecodeError::BadLength), "slot out of range");
+        assert_eq!(Title::decode(&[VERSION, KIND_TITLE, 0, 0x07]), Err(DecodeError::BadLength), "control character");
+    }
 
     #[test]
     fn status_round_trips() {

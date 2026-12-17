@@ -1565,12 +1565,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOutcome dco_decode_frame_outcome(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return FrameOutcome(
       control: dco_decode_opt_list_prim_u_8_strict(arr[0]),
-      summary: dco_decode_opt_box_autoadd_hardware_sync_summary(arr[1]),
-      error: dco_decode_opt_String(arr[2]),
+      titles: dco_decode_list_list_prim_u_8_strict(arr[1]),
+      summary: dco_decode_opt_box_autoadd_hardware_sync_summary(arr[2]),
+      error: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -1641,6 +1642,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Checkpoint> dco_decode_list_checkpoint(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_checkpoint).toList();
+  }
+
+  @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_prim_u_8_strict).toList();
   }
 
   @protected
@@ -2156,12 +2163,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOutcome sse_decode_frame_outcome(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_control = sse_decode_opt_list_prim_u_8_strict(deserializer);
+    var var_titles = sse_decode_list_list_prim_u_8_strict(deserializer);
     var var_summary = sse_decode_opt_box_autoadd_hardware_sync_summary(
       deserializer,
     );
     var var_error = sse_decode_opt_String(deserializer);
     return FrameOutcome(
       control: var_control,
+      titles: var_titles,
       summary: var_summary,
       error: var_error,
     );
@@ -2261,6 +2270,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Checkpoint>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_checkpoint(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Uint8List>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_prim_u_8_strict(deserializer));
     }
     return ans_;
   }
@@ -2843,6 +2866,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_frame_outcome(FrameOutcome self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_list_prim_u_8_strict(self.control, serializer);
+    sse_encode_list_list_prim_u_8_strict(self.titles, serializer);
     sse_encode_opt_box_autoadd_hardware_sync_summary(self.summary, serializer);
     sse_encode_opt_String(self.error, serializer);
   }
@@ -2924,6 +2948,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_checkpoint(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_prim_u_8_strict(item, serializer);
     }
   }
 
