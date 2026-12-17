@@ -24,7 +24,7 @@ Checks before ordering:
 - The DK's pin headers come mounted (as on the product photos; not stated in the user guide I read:
   **unverified**). If a header is missing, use the Arduino-style female headers instead.
 - The Waveshare module has its own level shifter/regulator, so its sleep current is higher than the
-  bare panel's 1 uA (**unverified** by how much). Measure the panel separately in phase 2.
+  bare panel's 1 uA (**unverified** by how much). The bare production panel is tried in phase 2.
 
 ### Wiring (no solder)
 
@@ -44,16 +44,18 @@ flash (see the DK user guide's GPIO table).
 
 ### Measuring current without soldering
 
-- **Option A (preferred): PPK2 as the battery.** PPK2 in source-meter mode at 3.7 V into the DK's
-  Li-Po input with the DK's power switch SW9 in the Li-Po position. This powers the nRF52840 in
-  high-voltage mode, as on the final board, and the PPK2 records everything on that rail including
-  the display. The DK's Li-Po input is J6 or P27, rated 2.5-5.0 V
-  ([DK user guide](https://docs.nordicsemi.com/bundle/ug_nrf52840_dk/page/UG/dk/hw_measure_current.html)).
-  Which of those is a plain pin header that a jumper wire fits is **unverified**; J6 on the sibling
-  nRF5340 DK is a JST SH 1.0 mm socket. Unplug USB while measuring.
-- **Option B: the DK's P22 measurement header.** Nordic's method needs solder bridge SB40 cut. That is
-  a knife cut, not soldering, but closing it again needs solder or a jumper on P22 (whether a jumper
-  restores normal operation is **unverified**). Only do this if option A doesn't work.
+**PPK2 as the battery.** PPK2 in source-meter mode at 3.7 V into the DK's Li-Po input with the DK's
+power switch SW9 in the Li-Po position. This powers the nRF52840 in high-voltage mode, as on the
+final board, and the PPK2 records everything on that rail including the display. The DK's Li-Po
+input is J6 or P27, rated 2.5-5.0 V
+([DK user guide](https://docs.nordicsemi.com/bundle/ug_nrf52840_dk/page/UG/dk/hw_measure_current.html)).
+Which of those is a plain pin header that a jumper wire fits is **unverified**; J6 on the sibling
+nRF5340 DK is a JST SH 1.0 mm socket, in which case use a ready-made JST SH 2-pin cable with jumper
+ends (crimped, no solder). Unplug USB while measuring.
+
+**Not used:** Nordic's other method (the DK's P22 measurement header) needs solder bridge SB40 cut,
+and putting the DK back to normal afterwards needs solder. Don't cut SB40; if the Li-Po input above
+doesn't work, measure on the phase 2 board instead.
 
 ### What phase 1 proves
 
@@ -64,18 +66,126 @@ flash (see the DK user guide's GPIO table).
 
 ## Phase 2 (optional): closer to the final hardware
 
-| Item | Exact SKU | Why | Approx. price | Notes |
-|---|---|---|---|---|
-| Seeed Studio XIAO nRF52840 **(Pre-Soldered)** | `102010631` | 21 x 17.5 mm board with BQ25101 charger (the charger chosen for the custom board) to try the size and layout on a breadboard | $10.90 | [Seeed](https://www.seeedstudio.com/Seeed-Studio-XIAO-nRF52840-Pre-Soldered-p-6332.html). Check the SKU: the plain `102010448` has loose headers |
-| Half-size breadboard + 6 x 6 mm through-hole tactile switches | generic | Up / Down / Sync on the breadboard | ~$8 | Switches push into the breadboard |
-| Bare **GDEY0154D67** panel + Good Display **DESPI-C02** adapter | GDEY0154D67, DESPI-C02 | Tests the exact production panel; the adapter has the FPC ZIF socket and the booster circuit | panel ~$5-10, adapter **unverified** | Whether DESPI-C02 ships with its header pins soldered is **unverified**; ask the seller |
+One factory-assembled board does the whole job: Seeed's **XIAO ePaper Display Board (nRF52840) -
+EN04** has a XIAO nRF52840 Plus, three user buttons, a JST PH 2.0 battery jack with its own charger
+and power switch, and a 24-pin 0.5 mm FPC socket with the e-paper booster circuit. The bare
+production panel's FPC goes into that socket. Nothing is soldered, and there are no loose headers.
 
-**Flagged, not solderless:** the XIAO nRF52840 connects a battery only through BAT+/BAT- pads on its
-underside, which need soldering. Workarounds: power the XIAO over USB-C from a power bank, or feed
-its 5 V pin from the PPK2 in source-meter mode (passes through its charger and regulator, so the
-reading includes them). The real LiPo is first tested on the custom board, where it plugs in.
+| # | Item | Exact SKU | Why | Approx. price | Where |
+|---|---|---|---|---|---|
+| 1 | **Seeed XIAO ePaper Display Board (nRF52840) - EN04** | Seeed `100003489` | nRF52840 board near the final size with **3 user buttons** + reset on board (Up / Down / Sync), LiPo jack + charger, power switch, USB-C, 24-pin FPC socket with the booster circuit (plus a 50-pin socket, unused). Box: the board, a 24-pin adapter + FFC extension cable, a 50-pin adapter + cable | $10.90 (Seeed), $13.86 (RobotShop, backorder), AUD 16.10 (Digi-Key AU, out of stock until Feb 2027) | [Seeed](https://www.seeedstudio.com/XIAO-ePaper-Display-Board-nRF52840-EN04-p-6589.html), [wiki](https://wiki.seeedstudio.com/epaper_EN04/), [schematic + PCB (KiCad)](https://files.seeedstudio.com/wiki/Epaper/EN04/202004502_XIAO_ePaper_Display_Board_EN04_V1_SCH_and_PCB.zip), [RobotShop](https://www.robotshop.com/products/seeedstudio-xiao-epaper-display-board-nrf52840-en04), [Digi-Key](https://www.digikey.com.au/en/products/detail/seeed-technology-co-ltd/100003489/28959917) |
+| 2 | **Seeed 1.54" Monochrome ePaper Display, 200 x 200** (SSD1681) | Seeed `104990843` | The production panel: Seeed's datasheet for it is the GDEY0154D67 sheet; SSD1681, 24-pin 0.5 mm FPC, outline 31.8 x 37.32 x 1.00 mm. Seeed lists it as compatible with EN04 | $6.50 | [Seeed](https://www.seeedstudio.com/1-54-Monochrome-ePaper-Display-with-200x200-Pixels-p-5776.html), [Digi-Key](https://www.digikey.com/en/products/detail/seeed/104990843/22109394) |
+| 3 | **Adafruit Lithium Ion Polymer Battery 3.7 V 2500 mAh** | Adafruit `328` | Protected cell (over-charge, over-discharge, short), genuine 2-pin JST PH plug, max charge 1200 mA. Deliberately large: the EN04 charger's default charge current is **unverified** (see below), and 2500 mAh stays under 0.5 C even at 1.2 A. 50 x 60 x 7.3 mm, 50 g | $14.95 | [Adafruit](https://www.adafruit.com/product/328) |
+| 4 | **Adafruit JST PH 2-Pin Cable - Female Connector 100 mm** | Adafruit `261` | JST PH plug (same as a battery's) with red/black tinned wire ends: plugs into the EN04 battery jack, wire ends push into the breadboard | $0.75 | [Adafruit](https://www.adafruit.com/product/261) |
+| 5 | **Adafruit JST PH 2-Pin Cable - Male Header 200 mm** | Adafruit `3814` | The mating jack on a cable: the battery plugs into it, wire ends push into the breadboard | $0.75 | [Adafruit](https://www.adafruit.com/product/3814) |
+| 6 | Half-size solderless breadboard | generic | Junction for items 4 and 5 (battery polarity check, PPK2 in series) | ~$5 | any |
+| 7 | USB-C **data** cable | generic | Power, charging and flashing (the wiki warns charge-only cables fail) | ~$5 | any |
 
-No LiPo is needed in phase 1: the PPK2 emulates it (option A above) and is safer on a bench.
+Phase 2 total: about **$44** plus shipping (reuses the PPK2 and jumper wires from phase 1).
+
+### How each item connects (no solder)
+
+- **MCU on the board:** in Seeed's KiCad files the XIAO nRF52840 Plus (U3) is a surface-mount
+  castellated module on the EN04's own PCB and a "PCBA" line of its BOM, so it arrives
+  factory-soldered. The product page only says "Powered by XIAO nRF52840 Plus" and doesn't list a
+  separate XIAO in the box: **confirm with Seeed before ordering** that it ships with the XIAO
+  mounted.
+- **Panel:** its FPC goes straight into the EN04's 24-pin ZIF socket (or through the included
+  24-pin adapter + FFC extension cable). Set the board's jumper cap to **24 Pin**; the wiki warns
+  against inserting the FPC upside down. The socket's pinout in the KiCad files is Good Display's
+  standard 24-pin one (BS1 tied to GND = 4-wire SPI), so a genuine Good Display GDEY0154D67 also fits.
+- **Buttons:** on the board, nothing to connect (side-actuated EL-4501V switches to GND, active low).
+- **Battery:** the cell's JST PH plug goes into the EN04's battery jack (J3, JST S2B-PH-SM4-TB
+  footprint). Per the schematic **J3 pin 1 is + and pin 2 is −**, and the board is silkscreened
+  "+" / "−" / "BAT 3.7V". JST PH 2.0 polarity is not standardised between vendors: Adafruit says
+  its cells match Adafruit boards, Seeed says nothing about other brands, and users report Seeed's
+  XIAO Expansion Board and ePaper Driver Board v2 jacks being reversed relative to their cells.
+  Whether Adafruit's cell matches the EN04 directly is **unverified**. So the first time, don't plug
+  the cell straight in: cell → jack cable (item 5) → breadboard → plug cable (item 4) → EN04. Check
+  with a multimeter which EN04 pin is + (on the plug cable, with the board's switch on and USB
+  connected, or by following the silkscreen) and route + to + on the breadboard. Once the polarity
+  is known: if it matches, plug the cell in directly; if not, keep the breadboard crossover (or swap
+  the two crimp contacts in the cell's plug housing by lifting each latch with a needle, which is
+  also solderless) and label the cell.
+- **Current measurement:** the same breadboard junction takes the PPK2. Ampere mode: PPK2 in series
+  in the + line between the two cables, cell powering the board. Source-meter mode: leave the cell
+  out and drive the plug cable from the PPK2 at 3.7 V. Both measure everything behind the jack,
+  including the EN04's own charger and regulators, so the sleep floor is the EN04's, not the custom
+  board's (it has an SY6974B switching charger, a TLV75801 LDO and an ETA3410 DC-DC on the battery
+  side; their combined standby current is **unverified** and probably well above the 6 uA target).
+  Per-action charge (page turn, refresh, sync) is still meaningful. Turn the board's battery
+  switch on and unplug USB while measuring.
+- **Flashing:** over USB-C with the XIAO's bootloader (double-press reset to enter it). There is no
+  SWD access without soldering: the XIAO's SWD pads face the EN04 PCB. See the firmware notes below
+  for what that changes. Keep the phase 1 DK for debugging with probe-rs.
+
+### Board facts from the EN04 schematic (V1.2) that matter
+
+- **Charger:** SY6974B (I2C buck charger with power path; V1.2 replaced the earlier PMIC). Its I2C
+  pins only have pull-ups and are **not connected to the XIAO**, so it charges at its power-on
+  defaults, which I could not confirm (no SY6974B datasheet found). It is a 3 A-class part; hence
+  the large cell. Board NTC (R17) is on the PCB, not in the cell, so a 2-wire cell is fine.
+- **Battery path:** jack → P-FET Q3 switched by the slide switch → VBAT; a second P-FET (Q6) feeds
+  the XIAO's own BAT pad from VBAT when USB is absent.
+- **Panel power:** a TPS22916 load switch, enabled by **D6 / P1.11 (PWR_EN)**, gates the 3.3 V rail
+  to the panel and the board's SPI flash / font chip. This is the panel rail switch the custom board
+  also wants (errata 202, `parts.md`).
+- **Battery voltage:** divider on **D0 / P0.02 (AIN0)**, enabled through a second TPS22916 by
+  **D5 / P0.05 (ADC_EN)**; Seeed's example multiplies the reading by 7.16.
+- Size is not published ("TBD"); the XIAO itself is 21 x 17.5 mm.
+
+### Firmware changes for the EN04 (not done; for when phase 2 starts)
+
+The firmware's pin map is in `firmware/README.md`. The EN04 needs (XIAO pad to nRF pin from Seeed's
+[XIAO nRF52840 Plus pin map](https://wiki.seeedstudio.com/XIAO_BLE/); EN04 signal from its KiCad
+netlist; buttons and battery pins also confirmed on the EN04 wiki):
+
+| Signal | DK build | EN04 |
+|---|---|---|
+| SPI SCK | P1.15 | **P1.13** (D8) |
+| SPI MOSI | P1.13 | **P1.15** (D10) |
+| CS | P1.12 | P1.12 (D7) |
+| DC | P1.11 | **P0.31** (D16) |
+| RST | P1.10 | **P0.15** (D11) |
+| BUSY | P1.14 | **P0.29** (D3) |
+| Panel power enable | none | **P1.11** (D6, high = on) |
+| Up / Down / Sync | P0.11 / P0.12 / P0.24 | **P0.03 / P0.28 / P0.04** (KEY1 / KEY2 / KEY3, D1 / D2 / D4, active low) |
+| Slot button | P0.25 | none: long-press Sync only (the product behaviour) |
+| Battery | VDD via SAADC | **P0.02 / AIN0** through the divider, enable **P0.05** high |
+| Board SPI flash / font chip CS | none | P1.01 / P0.19 (D13 / D12): keep high; they sit on the same rail as the panel |
+
+Other changes:
+
+- **Memory layout:** the XIAO ships with a bootloader and SoftDevice S140 7.3.0 (Seeed's bootloader
+  file is `..._bootloader-0.6.1_s140_7.3.0.hex`). Assuming it follows the Adafruit nRF52 bootloader
+  layout (**unverified** for Seeed's fork), the application starts at **0x27000** and the bootloader
+  sits at 0xF4000-0x100000. `memory.x` must then move `FLASH` to start at 0x27000 and move
+  `STORAGE` below 0xF4000 (for example 0xD0000-0xF4000): the current top-of-flash storage
+  (0xDC000-0x100000) would erase the bootloader, and without SWD that bricks the board (recovery
+  needs SWD, which needs soldering). The SoftDevice stays in flash unused; whether nrf-sdc/MPSL
+  runs correctly behind the MBR's interrupt forwarding is **unverified**.
+- **Flashing:** build a UF2 (nRF52840 family ID `0xADA52840`) and copy it to the bootloader's USB
+  drive, or use the bootloader's serial DFU. Whether Seeed's bootloader for the Plus exposes the UF2
+  drive is **unverified**. `cargo run` with probe-rs does not apply.
+- **Logs:** no RTT without a probe; log over USB CDC (embassy-usb) or on the panel.
+- **DC on P0.31:** on the XIAO, P0.31 is also the input of its own battery divider (VBAT through
+  1 MOhm, enable P0.14). Seeed's code drives DC there, so it works, but expect some leakage through
+  that resistor and check P0.14 handling when measuring sleep current (**unverified**).
+- Power: the XIAO runs from its own 3.3 V regulator (nRF52840 in normal mode, not the high-voltage
+  mode of the custom board).
+
+### Why not the other candidates
+
+- **Seeed XIAO nRF52840 (Pre-Soldered) `102010631`:** the battery only connects through BAT+/BAT-
+  pads underneath, which need soldering.
+- **Adafruit Feather nRF52840 Express `4062` / Sense `4516`:** JST PH battery jack, but the headers
+  come loose in the bag (no pre-soldered version found), so it can't go on a breadboard without
+  soldering.
+- **Good Display DESPI-C02 adapter:** whether its header pins come soldered is unverified; the EN04
+  makes it unnecessary.
+- **Nordic nRF52840 Dongle:** no battery input.
+
+No LiPo is needed in phase 1: the PPK2 emulates it and is safer on a bench.
 
 ## Simulation mapping
 
