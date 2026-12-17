@@ -20,7 +20,12 @@ fn reply(env: &mut JNIEnv, path: &JString, action: Action, now: jlong) -> jstrin
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_view<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, path: JString<'l>, now: jlong) -> jstring {
+pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_view<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    path: JString<'l>,
+    now: jlong,
+) -> jstring {
     reply(&mut env, &path, Action::View, now)
 }
 
@@ -47,11 +52,21 @@ pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_setPage<'l
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_start<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, path: JString<'l>, now: jlong) -> jstring {
+pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_start<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    path: JString<'l>,
+    now: jlong,
+) -> jstring {
     reply(&mut env, &path, Action::Start, now)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_end<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, path: JString<'l>, now: jlong) -> jstring {
+pub extern "system" fn Java_dev_syncmark_syncmark_1app_SyncMarkNative_end<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    path: JString<'l>,
+    now: jlong,
+) -> jstring {
     reply(&mut env, &path, Action::End, now)
 }

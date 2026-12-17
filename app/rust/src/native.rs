@@ -65,7 +65,9 @@ struct Reply {
 pub enum Action {
     View,
     /// `+` (`true`) or `−`.
-    Turn { forward: bool },
+    Turn {
+        forward: bool,
+    },
     SetPage(u16),
     Start,
     End,
@@ -81,9 +83,10 @@ pub fn run(path: &str, action: Action, now: i64) -> String {
         Err(e) => {
             // Still describe the state when only the action failed (e.g. a press with the hardware
             // as page source), so the caller can refresh what it shows.
-            let live = catch_unwind(AssertUnwindSafe(|| SyncMarkApp::open_at(path.to_owned(), now).map(|a| LiveView::from(&a.view_at(now)))))
-                .ok()
-                .and_then(Result::ok);
+            let live =
+                catch_unwind(AssertUnwindSafe(|| SyncMarkApp::open_at(path.to_owned(), now).map(|a| LiveView::from(&a.view_at(now)))))
+                    .ok()
+                    .and_then(Result::ok);
             Reply { live, error: Some(format!("{e:#}")) }
         }
     };
