@@ -25,10 +25,19 @@ nix develop -c sh -c 'cd firmware && cargo build-sim -q'
   { tail -20 firmware/target/export.out; exit 1; }
 
 echo "== Companion against BookOrbit"
-nix develop -c cargo test -q -p syncmark-companion --test bookorbit_e2e -- --ignored --test-threads=1
+# The mid_book_ tests push the lopsided book's position too: they run below, each before its
+# own web reader check.
+companion_e2e() { nix develop -c cargo test -q -p syncmark-companion --test bookorbit_e2e "$@" --ignored --test-threads=1; }
+companion_e2e -- --skip mid_book_
 
 echo "== Web reader opens at the pushed position (Playwright)"
 nix develop .#e2e -c python3 e2e/web/reader_position.py --push 70 --expect-chapter 22 --out "$root/e2e/.state"
 echo "== Different editions: end of the paper story opens the ebook's last chapter (Playwright)"
 nix develop .#e2e -c python3 e2e/web/reader_position.py --book LOPSIDED --expect-chapter 20 --out "$root/e2e/.state"
+echo "== Mid book, story mapping only: paper page 137 opens chapter 11 (Playwright)"
+companion_e2e -- --exact mid_book_without_checkpoint_follows_the_story_mapping
+nix develop .#e2e -c python3 e2e/web/reader_position.py --book LOPSIDED --expect-chapter 11 --exact --out "$root/e2e/.state"
+echo "== Mid book, checkpoint \"page 137 = start of Chapter 15\": the reader opens chapter 15 (Playwright)"
+companion_e2e -- --exact mid_book_checkpoint_moves_the_page_to_its_chapter
+nix develop .#e2e -c python3 e2e/web/reader_position.py --book LOPSIDED --expect-chapter 15 --exact --out "$root/e2e/.state"
 echo "== All end-to-end checks passed"

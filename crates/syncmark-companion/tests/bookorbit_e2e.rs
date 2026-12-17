@@ -242,3 +242,115 @@ fn story_mapping_puts_the_end_of_the_story_in_the_last_chapter() {
     c.push_progress(&ProgressUpdate { document: env("LOPSIDED_HASH"), percentage: story, page: 250 }).unwrap();
     assert_eq!(mapped.page_at(c.pull_progress(&env("LOPSIDED_HASH")).unwrap().unwrap().percentage), 250);
 }
+
+/// Paper page 137 is in the middle of chapter 11 by the story mapping alone (126 of the
+/// story's 240 pages, chapters of 12 pages). The two tests using it run separately, each
+/// followed by a web reader check (see `e2e/run.sh`).
+const MID_BOOK_PAGE: u16 = 137;
+
+/// The lopsided edition's outline and its story mapping (pages 11-250 = chapter 1 to 20).
+fn lopsided_mapped() -> (syncmark_companion::epub::Outline, Book) {
+    use syncmark_companion::StoryMapping;
+    use syncmark_companion::epub::outline;
+
+    let epub = client("syncmark-e2e-story").download(&env("LOPSIDED_DOWNLOAD")).unwrap();
+    let outline = outline(&epub).unwrap();
+    let (first, last) = (&outline.entries[outline.suggested_first], &outline.entries[outline.suggested_last]);
+    let book = Book::new(&env("LOPSIDED_HASH"), "SyncMark Lopsided Edition", 320)
+        .unwrap()
+        .with_story(StoryMapping { paper_first: 11, paper_last: 250, ebook_start: first.start, ebook_end: last.end })
+        .unwrap();
+    (outline, book)
+}
+
+fn chapter(outline: &syncmark_companion::epub::Outline, n: u32) -> &syncmark_companion::epub::OutlineEntry {
+    outline.entries.iter().find(|e| e.title == format!("Chapter {n}")).unwrap()
+}
+
+/// Sends what the companion queued and checks BookOrbit now has `percentage` for the page.
+fn flush_and_check(companion: &mut Companion, book: &Book, percentage: f64) {
+    let mut c = client("syncmark-e2e-checkpoint");
+    let report = companion.outbox.flush(&mut c);
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(report.progress_sent, 1);
+    let remote = c.pull_progress(&env("LOPSIDED_HASH")).unwrap().unwrap();
+    // BookOrbit keeps the percentage as a 32-bit float: compare at that precision, and allow
+    // the page back to round to its neighbour (a checkpoint sits exactly on a page boundary).
+    assert!((remote.percentage - percentage).abs() < 1e-6, "{remote:?}");
+    assert!(book.page_at(remote.percentage).abs_diff(MID_BOOK_PAGE) <= 1, "{remote:?}");
+}
+
+/// Without a checkpoint, page 137 goes to chapter 11. `reader_position.py --book LOPSIDED
+/// --expect-chapter 11` then checks the web reader.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up); e2e/run.sh runs it before a web reader check"]
+fn mid_book_without_checkpoint_follows_the_story_mapping() {
+    let (outline, book) = lopsided_mapped();
+    let at = book.percentage(MID_BOOK_PAGE);
+    let ch11 = chapter(&outline, 11);
+    assert!((ch11.start..ch11.end).contains(&at), "story mapping puts page {MID_BOOK_PAGE} in chapter 11: {at}");
+
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book.clone()));
+    assert!(companion.page_entered(0, MID_BOOK_PAGE));
+    flush_and_check(&mut companion, &book, at);
+}
+
+/// "Adjust sync": the reader says page 137 is where chapter 15 starts in their ebook (their
+/// edition's chapters are not the same length). Updating the slot's book queues the corrected
+/// position straight away; `reader_position.py --book LOPSIDED --expect-chapter 15` then checks
+/// the web reader opens at chapter 15.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up); e2e/run.sh runs it before a web reader check"]
+fn mid_book_checkpoint_moves_the_page_to_its_chapter() {
+    use syncmark_companion::Anchor;
+
+    let (outline, book) = lopsided_mapped();
+    let ch15 = chapter(&outline, 15);
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book.clone()));
+    companion.page_entered(0, MID_BOOK_PAGE);
+
+    let adjusted = book.with_anchor(Anchor { paper_page: MID_BOOK_PAGE, ebook: ch15.start }).unwrap();
+    companion.update_book(0, adjusted.clone(), Some(MID_BOOK_PAGE)).unwrap();
+    assert_eq!(companion.outbox.pending_progress().len(), 1, "the corrected position replaces the old one");
+    let at = adjusted.percentage(MID_BOOK_PAGE);
+    assert_eq!(at, ch15.start);
+    flush_and_check(&mut companion, &adjusted, at);
+    // The story's end still lands in the last chapter.
+    let ch20 = chapter(&outline, 20);
+    assert!((ch20.start..ch20.end).contains(&adjusted.percentage(250)));
+}
+
+/// The test book has a cover: BookOrbit serves it as the catalog book's thumbnail, with an ETag
+/// that answers 304 when sent back. The lopsided edition has none.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn covers_come_from_the_catalog_and_revalidate_with_the_etag() {
+    use syncmark_companion::Cover;
+
+    let c = client("syncmark-e2e-covers");
+    let page = c.catalog_page(None).unwrap();
+    let book = page.items.iter().find(|b| b.document() == Some(env("BOOK_HASH").as_str())).unwrap();
+    assert_eq!(book.id.to_string(), env("BOOK_BOOK_ID"));
+
+    // BookOrbit may extract covers after the scan: wait for it.
+    let mut cover = Cover::NoCover;
+    for _ in 0..60 {
+        cover = c.cover(book.id, None).unwrap();
+        if cover != Cover::NoCover {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let Cover::Image { bytes, content_type, etag } = cover else { panic!("no cover for the test book: {cover:?}") };
+    assert!(content_type.starts_with("image/"), "{content_type}");
+    let magic: &[&[u8]] = &[b"\x89PNG", b"\xff\xd8\xff", b"RIFF"];
+    assert!(magic.iter().any(|m| bytes.starts_with(m)), "an image: {:?}", &bytes[..bytes.len().min(8)]);
+    let etag = etag.expect("an ETag");
+    assert_eq!(c.cover(book.id, Some(&etag)).unwrap(), Cover::NotModified);
+    assert!(matches!(c.cover(book.id, Some("\"0\"")).unwrap(), Cover::Image { .. }), "a stale ETag gets the image");
+
+    let lopsided: i64 = env("LOPSIDED_BOOK_ID").parse().unwrap();
+    assert_eq!(c.cover(lopsided, None).unwrap(), Cover::NoCover);
+}
