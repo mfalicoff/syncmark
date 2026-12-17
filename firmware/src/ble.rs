@@ -1,4 +1,6 @@
-//! BLE: TrouBLE host on Nordic's SoftDevice Controller.
+//! BLE: TrouBLE host on the chip's controller (`crate::BleController`): Nordic's SoftDevice
+//! Controller in this crate, the ESP32-C3's controller through esp-radio in `firmware-esp`,
+//! which compiles this same file (nothing here is chip-specific).
 //!
 //! One custom service with two characteristics (UUIDs in firmware/README.md):
 //!
@@ -25,7 +27,6 @@ use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use nrf_sdc::SoftdeviceController;
 use static_cell::StaticCell;
 use syncmark_core::pairing::{LinkEvent, LinkGuard, Mode, Verdict};
 use syncmark_core::persist::BondRecord;
@@ -34,6 +35,7 @@ use syncmark_display::{Link, Pairing};
 use trouble_host::prelude::*;
 use trouble_host::{BondInformation, Identity, IdentityResolvingKey, LongTermKey};
 
+use crate::BleController;
 use crate::app::{AppEvent, EVENTS, PAIR_REQUEST, SESSION, SYNC_REQUEST, SharedBookmark};
 
 /// How long a Sync press or the pairing gesture advertises before giving up.
@@ -78,13 +80,13 @@ pub struct SyncMarkService {
 }
 
 type Resources = HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, ADV_SETS, BONDS_MAX>;
-type BleStack = Stack<'static, SoftdeviceController<'static>, DefaultPacketPool>;
+type BleStack = Stack<'static, BleController, DefaultPacketPool>;
 
 /// `address`: the static random address (the same on every boot, so the bonded phone finds the
 /// bookmark again). `bond`: the paired phone from flash.
 #[embassy_executor::task]
 pub async fn task(
-    controller: SoftdeviceController<'static>,
+    controller: BleController,
     address: [u8; 6],
     bookmark: &'static SharedBookmark,
     bond: Option<BondRecord>,

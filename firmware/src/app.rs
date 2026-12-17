@@ -1,5 +1,6 @@
 //! The application task: owns the flash and the battery, applies every input to the
-//! bookmark, saves it and asks the display for a redraw.
+//! bookmark, saves it and asks the display for a redraw. Shared with firmware-esp (Xteink X4),
+//! which compiles this file with `#[path]`: no nRF types here.
 //!
 //! Sync flow (see firmware/README.md for the diagram):
 //!

@@ -105,6 +105,10 @@ pub type Flash = nrf_sdc::mpsl::Flash<'static>;
 #[cfg(feature = "sim")]
 pub type Flash = sim::SimFlash;
 
+/// The BLE controller `ble.rs` runs TrouBLE on (that file is shared with firmware-esp).
+#[cfg(feature = "ble")]
+pub type BleController = nrf_sdc::SoftdeviceController<'static>;
+
 /// SoftDevice Controller memory; the builder logs the exact need if this is too small.
 #[cfg(feature = "ble")]
 const SDC_MEM: usize = 8192;

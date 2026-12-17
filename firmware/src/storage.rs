@@ -1,4 +1,5 @@
-//! The bookmark in internal flash, with wear levelling (`sequential-storage`).
+//! The bookmark in flash, with wear levelling (`sequential-storage`). Shared with firmware-esp
+//! (Xteink X4), which compiles this file with `#[path]`: no nRF types here.
 //!
 //! Layout and diffing live in `syncmark_core::persist` (tested on the host):
 //!

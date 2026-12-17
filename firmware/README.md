@@ -8,6 +8,16 @@ one cargo feature each; everything but the pin map, flash layout and log output 
 |---|---|---|---|
 | Nordic nRF52840 DK (phase 1) | `board-dk` (default) | Waveshare 1.54" module (SSD1681, 200 x 200) on jumper wires | probe-rs over the on-board J-Link, defmt over RTT |
 | Seeed XIAO ePaper Display Board EN04 (phase 2) | `board-en04` | Seeed 1.54" 200 x 200 SSD1681 panel (`104990843`) in the 24-pin FPC socket | UF2 file onto the XIAO's bootloader drive, text logs over USB serial. See [EN04](#seeed-xiao-epaper-display-board-en04) |
+| Xteink X4 e-reader (ESP32-C3), for end-to-end tests | `board-x4`: a sibling crate, [`firmware-esp/`](../firmware-esp/README.md) | 4.26" 800 x 480 SSD1677 (GDEQ0426T82), portrait | `espflash` over the C3's USB-Serial-JTAG, text logs on the same port; **back up the stock flash first** |
+
+The X4 build cannot live in this crate: esp-hal, esp-rtos and esp-radio replace embassy-nrf,
+cortex-m-rt and nrf-sdc / MPSL, with their own linker scripts, executor and target
+(`riscv32imc-unknown-none-elf`). `firmware-esp` compiles this crate's chip-independent modules
+(`src/app.rs`, `src/ble.rs`, `src/storage.rs`, `src/clock.rs`, `src/log.rs`) into itself with
+`#[path]`, so the app flow, GATT service, pairing / security policy and flash format are one
+copy for all three boards. Keep those files free of nRF types: they reach the chip only through
+`crate::Flash`, `crate::BleController`, `crate::battery::Battery`, `crate::display::VIEW` and
+`crate::board::LAYOUT`, which each crate defines.
 
 > **Status: builds and passes host and Renode tests (both boards); it has not run on a DK or an
 > EN04 yet.** See [What is not verified](#what-is-not-verified) and
