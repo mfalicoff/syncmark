@@ -9,6 +9,17 @@ Screens: BookOrbit login (KOReader sync user), the virtual bookmark (4 slots, Up
 a book picker that reads the BookOrbit library, and the SyncMark device screen (pair / unpair,
 last sync, battery, pages, "use phone as bookmark").
 
+The look is dark with a lime accent, set in [Geist](https://vercel.com/font) (`fonts/`, SIL OFL):
+colours and component styles live in `lib/theme.dart`.
+
+<p>
+  <img src="screenshots/sign-in.png" width="230" alt="Connect to BookOrbit: server, KOReader username and password">
+  <img src="screenshots/book-setup.png" width="230" alt="Adding a book: page count, current page, and lining the story up with the ebook">
+  <img src="screenshots/bookmark.png" width="230" alt="The bookmark on page 102 of the test book, in the dark and lime theme">
+</p>
+
+iOS Simulator (iPhone 18 Pro) against the test BookOrbit, captured during `e2e/app_sim.sh`.
+
 ## SyncMark hardware over Bluetooth
 
 **Plugin: [universal_ble](https://pub.dev/packages/universal_ble)** (3.5.x, BSD-3-Clause,

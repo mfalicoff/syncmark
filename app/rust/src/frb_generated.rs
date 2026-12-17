@@ -788,22 +788,26 @@ impl SseDecode for crate::api::syncmark::BookmarkView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_slot = <u8>::sse_decode(deserializer);
+        let mut var_slots = <Vec<crate::api::syncmark::SlotSummary>>::sse_decode(deserializer);
         let mut var_page = <u16>::sse_decode(deserializer);
         let mut var_book = <Option<crate::api::syncmark::SlotBook>>::sse_decode(deserializer);
         let mut var_percentage = <Option<f64>>::sse_decode(deserializer);
         let mut var_pendingStats = <u32>::sse_decode(deserializer);
         let mut var_pendingProgress = <u32>::sse_decode(deserializer);
+        let mut var_pendingReadingSeconds = <u32>::sse_decode(deserializer);
         let mut var_syncInProgress = <bool>::sse_decode(deserializer);
         let mut var_hardwareSource = <bool>::sse_decode(deserializer);
         let mut var_usePhoneAsBookmark = <bool>::sse_decode(deserializer);
         let mut var_device = <Option<crate::api::syncmark::DeviceView>>::sse_decode(deserializer);
         return crate::api::syncmark::BookmarkView {
             slot: var_slot,
+            slots: var_slots,
             page: var_page,
             book: var_book,
             percentage: var_percentage,
             pending_stats: var_pendingStats,
             pending_progress: var_pendingProgress,
+            pending_reading_seconds: var_pendingReadingSeconds,
             sync_in_progress: var_syncInProgress,
             hardware_source: var_hardwareSource,
             use_phone_as_bookmark: var_usePhoneAsBookmark,
@@ -1040,6 +1044,18 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::syncmark::SlotSummary> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::syncmark::SlotSummary>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1181,6 +1197,17 @@ impl SseDecode for crate::api::syncmark::SlotBook {
     }
 }
 
+impl SseDecode for crate::api::syncmark::SlotSummary {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_title = <Option<String>>::sse_decode(deserializer);
+        let mut var_document = <Option<String>>::sse_decode(deserializer);
+        let mut var_page = <u16>::sse_decode(deserializer);
+        let mut var_percentage = <Option<f64>>::sse_decode(deserializer);
+        return crate::api::syncmark::SlotSummary { title: var_title, document: var_document, page: var_page, percentage: var_percentage };
+    }
+}
+
 impl SseDecode for crate::api::syncmark::StorySetup {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1315,11 +1342,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::BookmarkView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.slot.into_into_dart().into_dart(),
+            self.slots.into_into_dart().into_dart(),
             self.page.into_into_dart().into_dart(),
             self.book.into_into_dart().into_dart(),
             self.percentage.into_into_dart().into_dart(),
             self.pending_stats.into_into_dart().into_dart(),
             self.pending_progress.into_into_dart().into_dart(),
+            self.pending_reading_seconds.into_into_dart().into_dart(),
             self.sync_in_progress.into_into_dart().into_dart(),
             self.hardware_source.into_into_dart().into_dart(),
             self.use_phone_as_bookmark.into_into_dart().into_dart(),
@@ -1528,6 +1557,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::SlotBook> for crate
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SlotSummary {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.title.into_into_dart().into_dart(),
+            self.document.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.percentage.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::SlotSummary {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::SlotSummary> for crate::api::syncmark::SlotSummary {
+    fn into_into_dart(self) -> crate::api::syncmark::SlotSummary {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::syncmark::StorySetup {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1602,11 +1649,13 @@ impl SseEncode for crate::api::syncmark::BookmarkView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u8>::sse_encode(self.slot, serializer);
+        <Vec<crate::api::syncmark::SlotSummary>>::sse_encode(self.slots, serializer);
         <u16>::sse_encode(self.page, serializer);
         <Option<crate::api::syncmark::SlotBook>>::sse_encode(self.book, serializer);
         <Option<f64>>::sse_encode(self.percentage, serializer);
         <u32>::sse_encode(self.pending_stats, serializer);
         <u32>::sse_encode(self.pending_progress, serializer);
+        <u32>::sse_encode(self.pending_reading_seconds, serializer);
         <bool>::sse_encode(self.sync_in_progress, serializer);
         <bool>::sse_encode(self.hardware_source, serializer);
         <bool>::sse_encode(self.use_phone_as_bookmark, serializer);
@@ -1798,6 +1847,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::syncmark::SlotSummary> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::syncmark::SlotSummary>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1917,6 +1976,16 @@ impl SseEncode for crate::api::syncmark::SlotBook {
         <i16>::sse_encode(self.page_offset, serializer);
         <Option<u16>>::sse_encode(self.story_first_page, serializer);
         <Option<u16>>::sse_encode(self.story_last_page, serializer);
+    }
+}
+
+impl SseEncode for crate::api::syncmark::SlotSummary {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.document, serializer);
+        <u16>::sse_encode(self.page, serializer);
+        <Option<f64>>::sse_encode(self.percentage, serializer);
     }
 }
 

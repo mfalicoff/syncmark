@@ -702,18 +702,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BookmarkView dco_decode_bookmark_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10) throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 12) throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return BookmarkView(
       slot: dco_decode_u_8(arr[0]),
-      page: dco_decode_u_16(arr[1]),
-      book: dco_decode_opt_box_autoadd_slot_book(arr[2]),
-      percentage: dco_decode_opt_box_autoadd_f_64(arr[3]),
-      pendingStats: dco_decode_u_32(arr[4]),
-      pendingProgress: dco_decode_u_32(arr[5]),
-      syncInProgress: dco_decode_bool(arr[6]),
-      hardwareSource: dco_decode_bool(arr[7]),
-      usePhoneAsBookmark: dco_decode_bool(arr[8]),
-      device: dco_decode_opt_box_autoadd_device_view(arr[9]),
+      slots: dco_decode_list_slot_summary(arr[1]),
+      page: dco_decode_u_16(arr[2]),
+      book: dco_decode_opt_box_autoadd_slot_book(arr[3]),
+      percentage: dco_decode_opt_box_autoadd_f_64(arr[4]),
+      pendingStats: dco_decode_u_32(arr[5]),
+      pendingProgress: dco_decode_u_32(arr[6]),
+      pendingReadingSeconds: dco_decode_u_32(arr[7]),
+      syncInProgress: dco_decode_bool(arr[8]),
+      hardwareSource: dco_decode_bool(arr[9]),
+      usePhoneAsBookmark: dco_decode_bool(arr[10]),
+      device: dco_decode_opt_box_autoadd_device_view(arr[11]),
     );
   }
 
@@ -947,6 +949,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SlotSummary> dco_decode_list_slot_summary(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_slot_summary).toList();
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -1031,6 +1039,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pageOffset: dco_decode_i_16(arr[3]),
       storyFirstPage: dco_decode_opt_box_autoadd_u_16(arr[4]),
       storyLastPage: dco_decode_opt_box_autoadd_u_16(arr[5]),
+    );
+  }
+
+  @protected
+  SlotSummary dco_decode_slot_summary(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SlotSummary(
+      title: dco_decode_opt_String(arr[0]),
+      document: dco_decode_opt_String(arr[1]),
+      page: dco_decode_u_16(arr[2]),
+      percentage: dco_decode_opt_box_autoadd_f_64(arr[3]),
     );
   }
 
@@ -1133,22 +1154,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BookmarkView sse_decode_bookmark_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_slot = sse_decode_u_8(deserializer);
+    var var_slots = sse_decode_list_slot_summary(deserializer);
     var var_page = sse_decode_u_16(deserializer);
     var var_book = sse_decode_opt_box_autoadd_slot_book(deserializer);
     var var_percentage = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_pendingStats = sse_decode_u_32(deserializer);
     var var_pendingProgress = sse_decode_u_32(deserializer);
+    var var_pendingReadingSeconds = sse_decode_u_32(deserializer);
     var var_syncInProgress = sse_decode_bool(deserializer);
     var var_hardwareSource = sse_decode_bool(deserializer);
     var var_usePhoneAsBookmark = sse_decode_bool(deserializer);
     var var_device = sse_decode_opt_box_autoadd_device_view(deserializer);
     return BookmarkView(
       slot: var_slot,
+      slots: var_slots,
       page: var_page,
       book: var_book,
       percentage: var_percentage,
       pendingStats: var_pendingStats,
       pendingProgress: var_pendingProgress,
+      pendingReadingSeconds: var_pendingReadingSeconds,
       syncInProgress: var_syncInProgress,
       hardwareSource: var_hardwareSource,
       usePhoneAsBookmark: var_usePhoneAsBookmark,
@@ -1408,6 +1433,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SlotSummary> sse_decode_list_slot_summary(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SlotSummary>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_slot_summary(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1547,6 +1584,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SlotSummary sse_decode_slot_summary(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_opt_String(deserializer);
+    var var_document = sse_decode_opt_String(deserializer);
+    var var_page = sse_decode_u_16(deserializer);
+    var var_percentage = sse_decode_opt_box_autoadd_f_64(deserializer);
+    return SlotSummary(title: var_title, document: var_document, page: var_page, percentage: var_percentage);
+  }
+
+  @protected
   StorySetup sse_decode_story_setup(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_paperFirst = sse_decode_u_16(deserializer);
@@ -1650,11 +1697,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bookmark_view(BookmarkView self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_8(self.slot, serializer);
+    sse_encode_list_slot_summary(self.slots, serializer);
     sse_encode_u_16(self.page, serializer);
     sse_encode_opt_box_autoadd_slot_book(self.book, serializer);
     sse_encode_opt_box_autoadd_f_64(self.percentage, serializer);
     sse_encode_u_32(self.pendingStats, serializer);
     sse_encode_u_32(self.pendingProgress, serializer);
+    sse_encode_u_32(self.pendingReadingSeconds, serializer);
     sse_encode_bool(self.syncInProgress, serializer);
     sse_encode_bool(self.hardwareSource, serializer);
     sse_encode_bool(self.usePhoneAsBookmark, serializer);
@@ -1874,6 +1923,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_slot_summary(List<SlotSummary> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_slot_summary(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1991,6 +2049,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_16(self.pageOffset, serializer);
     sse_encode_opt_box_autoadd_u_16(self.storyFirstPage, serializer);
     sse_encode_opt_box_autoadd_u_16(self.storyLastPage, serializer);
+  }
+
+  @protected
+  void sse_encode_slot_summary(SlotSummary self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.title, serializer);
+    sse_encode_opt_String(self.document, serializer);
+    sse_encode_u_16(self.page, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.percentage, serializer);
   }
 
   @protected

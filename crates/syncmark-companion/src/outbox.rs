@@ -45,6 +45,11 @@ impl Outbox {
         self.stats.values().map(Vec::len).sum()
     }
 
+    /// Reading time, in seconds, in the page stats still to send.
+    pub fn pending_seconds(&self) -> u64 {
+        self.stats.values().flatten().map(|s| u64::from(s.duration_seconds)).sum()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.progress.is_empty() && self.stats.is_empty()
     }
@@ -146,6 +151,16 @@ mod tests {
 
     fn doc(n: u8) -> String {
         format!("{n:032x}")
+    }
+
+    #[test]
+    fn pending_seconds_adds_up_queued_reading_time() {
+        let mut outbox = Outbox::default();
+        assert_eq!(outbox.pending_seconds(), 0);
+        outbox.queue_stat(&doc(1), stat(1));
+        outbox.queue_stat(&doc(1), stat(2));
+        outbox.queue_stat(&doc(2), PageStat { duration_seconds: 15, ..stat(1) });
+        assert_eq!(outbox.pending_seconds(), 135);
     }
 
     #[test]

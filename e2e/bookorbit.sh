@@ -88,7 +88,7 @@ up() {
 
   log "creating KOReader sync user"
   json POST /koreader/credentials "{\"username\":\"$kosync_user\",\"password\":\"$kosync_pass\"}" "${auth[@]}" >/dev/null
-  key=$(printf %s "$kosync_pass" | md5sum | cut -d' ' -f1)
+  key=$(printf %s "$kosync_pass" | { md5sum 2>/dev/null || md5 -q; } | cut -d' ' -f1)
 
   log "waiting for the scan to pick up both test books"
   manifest() {
