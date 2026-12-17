@@ -5,7 +5,7 @@
 //! The two 48 000-byte frames (new and on-glass, the latter for the differential waveform) are
 //! static, zero-initialised (`.bss`) and whitened at start.
 
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
@@ -30,6 +30,17 @@ pub static VIEW: Signal<CriticalSectionRawMutex, View> = Signal::new();
 /// Held for the length of a panel update (switching off waits for it).
 pub static PANEL: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
+/// Switching off: draw the sleep screen (full refresh), then answer on [`ASLEEP`] and show
+/// nothing more until [`AWAKE`] (only if switching off failed).
+pub static SLEEP: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+pub static ASLEEP: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+pub static AWAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+enum Next {
+    Show(View),
+    Sleep,
+}
+
 /// Longest one update may take before the task gives up on it.
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -44,12 +55,48 @@ pub async fn task(mut epd: Epd) {
     let mut policy = RefreshPolicy::new();
     let mut last: Option<View> = None;
     loop {
-        let view = match (policy.full_due_at(), last) {
-            (Some(due), Some(last)) => match select(VIEW.wait(), Timer::at(clock::instant_at(due))).await {
-                Either::First(view) => view,
-                Either::Second(()) => last,
+        let next_up = match (policy.full_due_at(), last) {
+            (Some(due), Some(last)) => match select3(VIEW.wait(), Timer::at(clock::instant_at(due)), SLEEP.wait()).await {
+                Either3::First(view) => Next::Show(view),
+                Either3::Second(()) => Next::Show(last),
+                Either3::Third(()) => Next::Sleep,
             },
-            _ => VIEW.wait().await,
+            _ => match select(VIEW.wait(), SLEEP.wait()).await {
+                Either::First(view) => Next::Show(view),
+                Either::Second(()) => Next::Sleep,
+            },
+        };
+        let view = match next_up {
+            Next::Show(view) => view,
+            Next::Sleep => {
+                // The newest view, for the book and page the sleep screen names.
+                let newest = VIEW.try_take().or(last);
+                if let Some(view) = newest {
+                    screen426::render_sleep(&view, next);
+                    {
+                        let _panel = PANEL.lock().await;
+                        let started = embassy_time::Instant::now();
+                        // Full: the sleep screen stays on the glass for hours, without ghosts.
+                        match with_timeout(UPDATE_TIMEOUT, epd.update(next, shown, Refresh::Full)).await {
+                            Ok(Ok(())) => info!("display: sleep screen ({} ms)", started.elapsed().as_millis()),
+                            Ok(Err(e)) => warn!("display: sleep screen failed ({})", error_name(e)),
+                            Err(_) => warn!("display: sleep screen timed out"),
+                        }
+                    }
+                    core::mem::swap(&mut next, &mut shown);
+                }
+                ASLEEP.signal(());
+                AWAKE.wait().await;
+                // Still on: show the page again.
+                policy = RefreshPolicy::new();
+                last = None;
+                if let Some(view) = newest
+                    && !VIEW.signaled()
+                {
+                    VIEW.signal(view);
+                }
+                continue;
+            }
         };
         let now = clock::now_s();
         let daily_due = policy.full_due_at().is_some_and(|due| now >= due);

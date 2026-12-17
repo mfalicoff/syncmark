@@ -12,6 +12,7 @@
 //! - [`render`]: the page screen and the pairing screen, laid out for the bigger panel: the page
 //!   number as 230 px tall seven-segment digits, slot and a small battery, the sync status and
 //!   what to do next in plain words, and each button's job drawn next to it ([`Labels`]).
+//! - [`render_sleep`]: what stays on the glass while the bookmark is off.
 //!
 //! Text uses the 10 x 20 font of the small screen, drawn 2x or 3x ([`Scaled`]): the X4 is about
 //! 220 dpi, where 20 px is only 2.3 mm.
@@ -20,7 +21,7 @@ use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
+use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Baseline, Text};
 
 use crate::heapless_str::Str;
@@ -173,6 +174,15 @@ pub mod layout {
     pub const PENDING: Rectangle = Rectangle::new(Point::new(0, 644), Size::new(480, 40));
     /// Labels for the front buttons, each centred above its button.
     pub const RULE_HINTS: i32 = 716;
+
+    /// The sleep screen ([`super::render_sleep`]): moon, "ASLEEP" (4x), the page (3x), then
+    /// how to wake it and what is left to sync (2x) below a rule at 560.
+    pub mod sleep {
+        pub const MOON_Y: i32 = 230;
+        pub const ASLEEP_Y: i32 = 340;
+        pub const PAGE_Y: i32 = 450;
+        pub const WAKE_Y: i32 = 590;
+    }
     pub const HINTS: Rectangle = Rectangle::new(Point::new(0, 720), Size::new(480, 80));
     /// Centres of the four front buttons, left to right (CrossPoint's button-hint positions,
     /// x 25 / 130 / 245 / 350, 106 wide). **Unverified on a device.**
@@ -266,6 +276,43 @@ pub fn render(view: &View, fb: &mut Framebuffer, labels: &Labels) {
         text(&mut d, line.as_str(), layout::MARGIN, layout::PENDING.top_left.y, 2, Align::Left);
     }
     draw_hints(&mut d, labels);
+}
+
+/// The screen left on the glass when the bookmark switches off: the book, a moon, the page
+/// it was left on, page turns still to sync, and how to wake it. No button labels: none work.
+pub fn render_sleep(view: &View, fb: &mut Framebuffer) {
+    fb.clear_white();
+    let mut d = Portrait(fb);
+    let mut line = Str::<24>::new();
+    let mid = WIDTH as i32 / 2;
+
+    if view.title.is_empty() {
+        line.push_fmt(format_args!("BOOK {}", view.screen.slot + 1));
+        text(&mut d, line.as_str(), layout::MARGIN, layout::TITLE_Y, 2, Align::Left);
+    } else {
+        draw_title(&mut d, view.title.as_str());
+    }
+    rule(&mut d, layout::RULE_TOP);
+
+    // A crescent: a black disc with a white one taken out of its upper right.
+    let (cx, cy) = (mid, layout::sleep::MOON_Y);
+    Circle::with_center(Point::new(cx, cy), 160).into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(&mut d).ok();
+    Circle::with_center(Point::new(cx + 48, cy - 30), 150).into_styled(PrimitiveStyle::with_fill(BinaryColor::Off)).draw(&mut d).ok();
+
+    text(&mut d, "ASLEEP", mid, layout::sleep::ASLEEP_Y, 4, Align::Center);
+    line.clear();
+    line.push_fmt(format_args!("ON PAGE {}", view.screen.page));
+    text(&mut d, line.as_str(), mid, layout::sleep::PAGE_Y, 3, Align::Center);
+
+    rule(&mut d, layout::RULE_BOTTOM + 120);
+    let y = layout::sleep::WAKE_Y;
+    text(&mut d, "Press the power", mid, y, 2, Align::Center);
+    text(&mut d, "button to wake", mid, y + 44, 2, Align::Center);
+    if view.screen.pending > 0 {
+        line.clear();
+        line.push_fmt(format_args!("{} TO SYNC", view.screen.pending));
+        text(&mut d, line.as_str(), mid, y + 120, 2, Align::Center);
+    }
 }
 
 fn render_pairing(d: &mut Portrait<'_>, view: &View, pairing: Pairing, labels: &Labels) {
@@ -596,6 +643,27 @@ mod tests {
     }
 
     #[test]
+    fn sleep_screen_shows_the_page_and_what_is_left_to_sync() {
+        let sleeping = |v: &View| {
+            let mut fb = Box::new(Framebuffer::white());
+            render_sleep(v, &mut fb);
+            fb
+        };
+        let band = |y: i32, h: u32| Rectangle::new(Point::new(0, y), Size::new(WIDTH, h));
+        let mut v = view(57);
+        let fb = sleeping(&v);
+        assert!(black_in(&fb, band(layout::sleep::MOON_Y - 80, 160)) > 2000, "the moon");
+        assert!(black_in(&fb, band(layout::sleep::ASLEEP_Y, 80)) > 0);
+        assert!(black_in(&fb, band(layout::sleep::PAGE_Y, 60)) > 0);
+        let pending = band(layout::sleep::WAKE_Y + 120, 40);
+        assert_eq!(black_in(&fb, pending), 0, "nothing to sync");
+        // No button labels: the bookmark is off.
+        assert_eq!(black_in(&fb, band(layout::RULE_HINTS, HEIGHT - layout::RULE_HINTS as u32)), 0);
+        v.screen.pending = 3;
+        assert!(black_in(&sleeping(&v), pending) > 0);
+    }
+
+    #[test]
     fn next_step_follows_the_reading_flow() {
         let mut v = view(5);
         assert_eq!(next_step(&v), ["Start reading:", "press SYNC"]);
@@ -779,6 +847,10 @@ mod tests {
             render(&v, &mut fb, &X4_LABELS);
             std::fs::write(std::format!("{dir}/{name}.bmp"), bmp(&fb)).unwrap();
         }
+        let mut fb = Box::new(Framebuffer::white());
+        v.pairing = None;
+        render_sleep(&v, &mut fb);
+        std::fs::write(std::format!("{dir}/asleep.bmp"), bmp(&fb)).unwrap();
     }
 
     /// A 1-bit portrait BMP.

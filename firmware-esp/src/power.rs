@@ -7,8 +7,9 @@
 //! also self-latch while the power button is held, but at least one hardware revision needs the
 //! pin driven, so this firmware drives it high from the first lines of `main` and never lets go.
 //!
-//! **Off** (power button held 2 s): wait for the display and any flash write to finish, wait
-//! for the button to be released, then drive GPIO13 low.
+//! **Off** (power button held 2 s): draw the sleep screen (`screen426::render_sleep`: book,
+//! page, what is left to sync, how to wake), wait for any flash write to finish, wait for the
+//! button to be released, then drive GPIO13 low.
 //!
 //! - On battery that removes the supply: the chip stops, the e-paper keeps showing the page.
 //!   Pressing the power button powers the board again (the button bridges the battery to the
@@ -24,7 +25,7 @@ use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::gpio::{Event, Input, Output, WakeupConfig};
 use esp_hal::peripherals::LPWR;
 use esp_hal::rtc_cntl::sleep::{LowPower, RtcSleepConfig};
@@ -43,6 +44,11 @@ pub fn init(latch: Output<'static>, lpwr: LPWR<'static>) {
 /// Switch the bookmark off. Returns only if there was nothing to switch off with.
 pub async fn off(power_button: &mut Input<'static>) {
     info!("power: switching off (release the power button)");
+    // The sleep screen first; after it the display task draws nothing more.
+    display::SLEEP.signal(());
+    if with_timeout(Duration::from_secs(25), display::ASLEEP.wait()).await.is_err() {
+        warn!("power: no sleep screen");
+    }
     // No refresh half-done, no flash write cut in the middle: the app saves while it holds the
     // bookmark, the display task updates while it holds the panel.
     let _panel = display::PANEL.lock().await;
@@ -67,12 +73,14 @@ pub async fn off(power_button: &mut Input<'static>) {
 
     let Some(lpwr) = LOW_POWER.lock(|l| l.borrow_mut().take()) else {
         warn!("power: no low-power peripheral; staying on");
+        display::AWAKE.signal(());
         return;
     };
     power_button.listen(Event::LowLevel);
     if power_button.apply_wakeup_config(&WakeupConfig::default().with_low_power_path(true)).is_err() {
         warn!("power: GPIO3 cannot wake from deep sleep; staying on");
         power_button.unlisten();
+        display::AWAKE.signal(());
         return;
     }
     LowPower::new(lpwr).sleep_deep(RtcSleepConfig::deep());
