@@ -1,0 +1,69 @@
+[package]
+name = "syncmark-firmware-esp"
+description = "SyncMark firmware for the Xteink X4 e-reader (ESP32-C3, esp-hal + Embassy + TrouBLE)"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+publish = false
+
+# Its own workspace: built for riscv32imc-unknown-none-elf with its own Cargo.lock (excluded from
+# the root workspace, like firmware/).
+[workspace]
+
+[[bin]]
+name = "syncmark-x4"
+path = "src/main.rs"
+test = false
+bench = false
+
+[build-dependencies]
+# build.rs checks the X4 flash layout.
+syncmark-core = { path = "../crates/syncmark-core" }
+
+[dependencies]
+syncmark-core = { path = "../crates/syncmark-core" }
+syncmark-display = { path = "../crates/syncmark-display" }
+
+# esp-hal 1.2 family (released together; the 1.3 family needs rustc 1.100, the repo pins 1.99.1): HAL, RTOS + Embassy executor / time driver, radio
+# (BLE controller over HCI), flash, app descriptor for the ESP-IDF bootloader, logs, panics.
+esp-hal = { version = "~1.2", features = ["esp32c3", "unstable"] }
+esp-rtos = { version = "0.4", features = ["esp32c3", "embassy", "esp-alloc", "esp-radio"] }
+esp-radio = { version = "=1.0.0-beta.1", features = ["esp32c3", "ble", "unstable"] }
+esp-alloc = "0.11"
+esp-storage = { version = "0.10", features = ["esp32c3", "embedded-storage"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32c3"] }
+esp-println = { version = "0.18", default-features = false, features = ["esp32c3", "jtag-serial", "critical-section"] }
+esp-backtrace = { version = "0.20", default-features = false, features = ["esp32c3", "panic-handler", "println"] }
+
+# The same versions as the nRF firmware where they meet (trouble-host 0.8 needs bt-hci 0.10 and
+# embassy-sync 0.8; esp-radio's connector implements bt-hci-transport, which both share).
+embassy-executor = "0.10"
+embassy-time = "0.5"
+embassy-sync = "0.8"
+embassy-futures = "0.1"
+embassy-embedded-hal = "0.6"
+embedded-hal = "1"
+embedded-hal-async = "1"
+embedded-hal-bus = { version = "0.3", features = ["async"] }
+embedded-storage = "0.3"
+embedded-storage-async = "0.4"
+sequential-storage = "8"
+trouble-host = { version = "0.8", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool", "default-packet-pool-mtu-251"] }
+bt-hci = { version = "0.10", default-features = false }
+nb = "1"
+static_cell = "2"
+heapless = "0.9"
+
+[lints.rust]
+# The shared nRF modules mention the nRF crate's features (`sim`, `rtt`, `usb`) in cfg attributes.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sim", "rtt", "usb"))'] }
+
+[profile.release]
+debug = 2
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+[profile.dev]
+# Embassy / esp-radio code is too slow and too big unoptimised.
+opt-level = "s"

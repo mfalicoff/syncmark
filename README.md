@@ -16,9 +16,10 @@ Both run the same state machine, so they produce identical page events.
 
 | Crate | What it holds |
 |---|---|
-| `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format and control messages, button decoder, e-paper refresh policy, flash layout. Runs on the MCU and inside the app. |
-| `crates/syncmark-display` | `no_std` e-paper screen layout (embedded-graphics) and async SSD1681 driver, tested on the host. |
-| `firmware` | Embassy firmware for the nRF52840 DK prototype (BLE, e-paper, flash); its own workspace, see [firmware/README.md](firmware/README.md). |
+| `crates/syncmark-core` | `no_std` bookmark state machine, page-event log, BLE frame format and control messages, button decoder (plus the Xteink X4 button ladders), e-paper refresh policy, flash layouts and the ESP partition-table check. Runs on the MCU and inside the app. |
+| `crates/syncmark-display` | `no_std` e-paper screen layouts (1.54" 200 x 200, and 4.26" 800 x 480 in portrait) with embedded-graphics, async SSD1681 and SSD1677 drivers, tested on the host. |
+| `firmware` | Embassy firmware for the nRF52840 DK and XIAO EN04 prototypes (BLE, e-paper, flash); its own workspace, see [firmware/README.md](firmware/README.md). |
+| `firmware-esp` | The same firmware on an **Xteink X4** e-reader (ESP32-C3, esp-hal, TrouBLE on the C3 controller), for end-to-end tests on hardware already at hand; shares `firmware/src`'s app, BLE and storage code. Backup / flash / restore guide: [firmware-esp/README.md](firmware-esp/README.md). |
 | `crates/syncmark-companion` | Book/slot mapping, reading-time rules, offline outbox, BookOrbit client, virtual bookmark. |
 | `app/rust` (`syncmark_ffi`) | The flutter_rust_bridge API the app calls; saves state to one JSON file. |
 | `app` | Flutter UI: login, virtual bookmark, book picker, SyncMark pairing and BLE sync. |

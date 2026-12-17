@@ -1,0 +1,594 @@
+//! The 4.26" 800 x 480 panel (GDEQ0426T82, SSD1677) of the Xteink X4, held in portrait.
+//!
+//! - [`Framebuffer`]: the native 800 x 480 image (100 bytes per row, MSB first, 1 = white), as
+//!   [`crate::ssd1677`] sends it.
+//! - [`Portrait`]: a 480 x 800 drawing surface over it. The X4 is held upright with the front
+//!   buttons at the bottom edge and the side buttons on the right; CrossPoint Reader's default
+//!   orientation maps that view to the panel as a 90-degree clockwise rotation,
+//!   `native = (y, 479 - x)` (CrossPoint `GfxRenderer::rotateCoordinates`, `Portrait`). Correct
+//!   only with the driver's RAM setup (data entry `0x01`, Y window 479..0, row 0 sent first),
+//!   which is CrossPoint's. **Unverified on a device**: if the screen comes out upside down,
+//!   swap to CrossPoint's `PortraitInverted` mapping `(799 - y, x)` in [`Portrait`].
+//! - [`render`]: the page screen and the pairing screen, laid out for the bigger panel: the page
+//!   number as 250 px tall seven-segment digits, slot, battery (icon and percent), sync status,
+//!   pending count, and two help lines naming the board's buttons ([`Labels`]).
+//!
+//! Text uses the 10 x 20 font of the small screen, drawn 2x or 3x ([`Scaled`]): the X4 is about
+//! 220 dpi, where 20 px is only 2.3 mm.
+
+use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::mono_font::ascii::FONT_10X20;
+use embedded_graphics::pixelcolor::BinaryColor;
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
+use embedded_graphics::text::{Baseline, Text};
+
+use crate::heapless_str::Str;
+use crate::{Bitmap, DigitSize, Pairing, View, battery_percent, digit_rects, pairing_texts, status_text};
+
+/// The panel as the controller sees it (landscape).
+pub const NATIVE_WIDTH: u32 = 800;
+pub const NATIVE_HEIGHT: u32 = 480;
+pub const BUFFER_LEN: usize = (NATIVE_WIDTH * NATIVE_HEIGHT / 8) as usize;
+/// The panel as the reader sees it (portrait).
+pub const WIDTH: u32 = NATIVE_HEIGHT;
+pub const HEIGHT: u32 = NATIVE_WIDTH;
+
+/// The native 800 x 480 image (48 000 bytes).
+pub type Framebuffer = Bitmap<NATIVE_WIDTH, NATIVE_HEIGHT, BUFFER_LEN>;
+
+/// Portrait pixel to native pixel (90 degrees clockwise).
+pub const fn to_native(x: u32, y: u32) -> (u32, u32) {
+    (y, NATIVE_HEIGHT - 1 - x)
+}
+
+/// True if the portrait pixel is black.
+pub fn is_black(fb: &Framebuffer, x: u32, y: u32) -> bool {
+    if x >= WIDTH || y >= HEIGHT {
+        return false;
+    }
+    let (nx, ny) = to_native(x, y);
+    fb.is_black(nx, ny)
+}
+
+/// Black portrait pixels inside `area`.
+pub fn black_in(fb: &Framebuffer, area: Rectangle) -> u32 {
+    area.points().filter(|p| p.x >= 0 && p.y >= 0 && is_black(fb, p.x as u32, p.y as u32)).count() as u32
+}
+
+/// A 480 x 800 portrait surface drawing into the native framebuffer.
+pub struct Portrait<'a>(pub &'a mut Framebuffer);
+
+impl OriginDimensions for Portrait<'_> {
+    fn size(&self) -> Size {
+        Size::new(WIDTH, HEIGHT)
+    }
+}
+
+impl DrawTarget for Portrait<'_> {
+    type Color = BinaryColor;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, pixels: I) -> Result<(), Self::Error> {
+        for Pixel(p, color) in pixels {
+            if p.x < 0 || p.y < 0 || p.x >= WIDTH as i32 || p.y >= HEIGHT as i32 {
+                continue;
+            }
+            let (nx, ny) = to_native(p.x as u32, p.y as u32);
+            self.0.set(nx, ny, color == BinaryColor::On);
+        }
+        Ok(())
+    }
+}
+
+/// Draws into `target` with every pixel scaled to a `factor` x `factor` block, offset by
+/// `origin`: the 10 x 20 font at 20 x 40 or 30 x 60.
+pub struct Scaled<'a, T> {
+    pub target: &'a mut T,
+    pub origin: Point,
+    pub factor: u32,
+}
+
+impl<T: DrawTarget<Color = BinaryColor>> OriginDimensions for Scaled<'_, T> {
+    fn size(&self) -> Size {
+        self.target.bounding_box().size / self.factor
+    }
+}
+
+impl<T: DrawTarget<Color = BinaryColor>> DrawTarget for Scaled<'_, T> {
+    type Color = BinaryColor;
+    type Error = T::Error;
+
+    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, pixels: I) -> Result<(), Self::Error> {
+        let f = self.factor as i32;
+        for Pixel(p, color) in pixels {
+            let at = self.origin + Point::new(p.x * f, p.y * f);
+            self.target.fill_solid(&Rectangle::new(at, Size::new(self.factor, self.factor)), color)?;
+        }
+        Ok(())
+    }
+}
+
+/// Board-specific words on the screen: the X4's buttons are named, not drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Labels {
+    /// "No phone paired": how to start pairing (each at most 22 characters).
+    pub pair_hint: [&'static str; 2],
+    /// Two help lines at the bottom of the page screen (each at most 46 characters).
+    pub help: [&'static str; 2],
+}
+
+/// The Xteink X4's button names (firmware-esp's mapping, see its README): Right or Side Down
+/// turn to the next page, Left or Side Up to the previous one, Confirm syncs (hold: next book),
+/// and the pairing chord is one "next" and one "back" button on different resistor ladders.
+pub const X4_LABELS: Labels = Labels {
+    pair_hint: ["Hold RIGHT + SIDE UP", "for 5 s to pair"],
+    help: ["RIGHT/SIDE DOWN: next  LEFT/SIDE UP: back", "CONFIRM: sync  hold CONFIRM 1 s: next book"],
+};
+
+/// Where things are, in portrait coordinates (480 x 800).
+pub mod layout {
+    use embedded_graphics::prelude::*;
+    use embedded_graphics::primitives::Rectangle;
+
+    pub const MARGIN: i32 = 16;
+    /// Slot / title and battery.
+    pub const TOP_BAR: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(480, 96));
+    pub const TOP_TEXT_Y: i32 = 28;
+    pub const RULE_TOP: i32 = 96;
+    pub const BATTERY: Rectangle = Rectangle::new(Point::new(374, 28), Size::new(76, 40));
+    /// "PAGE" above the digits.
+    pub const PAGE_LABEL_Y: i32 = 128;
+    /// The page number: up to four 100 x 250 digits.
+    pub const DIGITS: Rectangle = Rectangle::new(Point::new(0, 190), Size::new(480, 250));
+    pub const DIGIT_W: u32 = 100;
+    pub const DIGIT_H: u32 = 250;
+    pub const DIGIT_GAP: u32 = 16;
+    pub const SEGMENT: u32 = 24;
+    /// Pairing screen: instructions, then six 60 x 130 passkey digits.
+    pub const PAIR_TEXT: Rectangle = Rectangle::new(Point::new(0, 140), Size::new(480, 140));
+    pub const PASSKEY: Rectangle = Rectangle::new(Point::new(0, 320), Size::new(480, 130));
+    pub const PASSKEY_DIGIT_W: u32 = 60;
+    pub const PASSKEY_DIGIT_H: u32 = 130;
+    pub const PASSKEY_GAP: u32 = 16;
+    pub const PASSKEY_SEGMENT: u32 = 14;
+    /// Status (3x text) and pending count (2x).
+    pub const RULE_BOTTOM: i32 = 600;
+    pub const STATUS: Rectangle = Rectangle::new(Point::new(0, 620), Size::new(480, 64));
+    pub const PENDING: Rectangle = Rectangle::new(Point::new(0, 694), Size::new(480, 44));
+    /// Two lines of 1x help text.
+    pub const RULE_HELP: i32 = 748;
+    pub const HELP: Rectangle = Rectangle::new(Point::new(0, 754), Size::new(480, 46));
+}
+
+const PAGE_DIGIT: DigitSize = DigitSize { width: layout::DIGIT_W, height: layout::DIGIT_H, stroke: layout::SEGMENT };
+const PASSKEY_DIGIT: DigitSize =
+    DigitSize { width: layout::PASSKEY_DIGIT_W, height: layout::PASSKEY_DIGIT_H, stroke: layout::PASSKEY_SEGMENT };
+
+#[derive(Clone, Copy)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// `s` in the 10 x 20 font scaled by `factor`, top edge at `y`; `x` is the left edge, the
+/// centre or the right edge per `align`.
+fn text<D: DrawTarget<Color = BinaryColor>>(d: &mut D, s: &str, x: i32, y: i32, factor: u32, align: Align) {
+    let width = (s.len() as u32 * 10 * factor) as i32;
+    let left = match align {
+        Align::Left => x,
+        Align::Center => x - width / 2,
+        Align::Right => x - width,
+    };
+    let mut scaled = Scaled { target: d, origin: Point::new(left, y), factor };
+    Text::with_baseline(s, Point::zero(), MonoTextStyle::new(&FONT_10X20, BinaryColor::On), Baseline::Top).draw(&mut scaled).ok();
+}
+
+fn rule<D: DrawTarget<Color = BinaryColor>>(d: &mut D, y: i32) {
+    Rectangle::new(Point::new(0, y), Size::new(WIDTH, 4)).into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(d).ok();
+}
+
+/// Draw `view` on a white `fb`, in portrait.
+pub fn render(view: &View, fb: &mut Framebuffer, labels: &Labels) {
+    fb.clear_white();
+    let mut d = Portrait(fb);
+    let mut line = Str::<24>::new();
+    let right = WIDTH as i32 - layout::MARGIN;
+    let mid = WIDTH as i32 / 2;
+
+    if let Some(pairing) = view.pairing {
+        render_pairing(&mut d, view, pairing, labels);
+        draw_help(&mut d, labels);
+        return;
+    }
+
+    // Top bar: slot, battery percent and icon.
+    line.push_fmt(format_args!("BOOK {}", view.screen.slot + 1));
+    text(&mut d, line.as_str(), layout::MARGIN, layout::TOP_TEXT_Y, 2, Align::Left);
+    draw_battery(&mut d, view.battery_mv);
+    rule(&mut d, layout::RULE_TOP);
+
+    // The page number.
+    text(&mut d, "PAGE", mid, layout::PAGE_LABEL_Y, 2, Align::Center);
+    draw_number(&mut d, view.screen.page);
+
+    // Status and pending events.
+    rule(&mut d, layout::RULE_BOTTOM);
+    text(&mut d, status_text(view), layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
+    if view.screen.pending > 0 {
+        line.clear();
+        let marker = if view.screen.dropped > 0 { "!" } else { "" };
+        line.push_fmt(format_args!("{}{} TO SYNC", marker, view.screen.pending));
+        text(&mut d, line.as_str(), right, layout::PENDING.top_left.y, 2, Align::Right);
+    }
+    draw_help(&mut d, labels);
+}
+
+fn render_pairing(d: &mut Portrait<'_>, view: &View, pairing: Pairing, labels: &Labels) {
+    let mid = WIDTH as i32 / 2;
+    text(d, "PAIR PHONE", layout::MARGIN, layout::TOP_TEXT_Y, 2, Align::Left);
+    draw_battery(d, view.battery_mv);
+    rule(d, layout::RULE_TOP);
+
+    let (line1, line2, status) = pairing_texts(pairing);
+    let top = layout::PAIR_TEXT.top_left.y;
+    text(d, line1, mid, top, 2, Align::Center);
+    match pairing {
+        // The small screen's "Hold + and -" does not name the X4's buttons.
+        Pairing::NotPaired => {
+            text(d, labels.pair_hint[0], mid, top + 48, 2, Align::Center);
+            text(d, labels.pair_hint[1], mid, top + 96, 2, Align::Center);
+        }
+        _ => text(d, line2, mid, top + 48, 2, Align::Center),
+    }
+    if let Pairing::Passkey(key) = pairing {
+        draw_passkey(d, key);
+    }
+
+    rule(d, layout::RULE_BOTTOM);
+    text(d, status, layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
+}
+
+fn draw_help(d: &mut Portrait<'_>, labels: &Labels) {
+    rule(d, layout::RULE_HELP);
+    let y = layout::HELP.top_left.y;
+    text(d, labels.help[0], layout::MARGIN, y, 1, Align::Left);
+    text(d, labels.help[1], layout::MARGIN, y + 22, 1, Align::Left);
+}
+
+/// Battery: percent (2x text) left of an outlined icon filled with the charge.
+fn draw_battery(d: &mut Portrait<'_>, mv: u16) {
+    let ink = BinaryColor::On;
+    let body = layout::BATTERY;
+    body.into_styled(PrimitiveStyle::with_stroke(ink, 4)).draw(d).ok();
+    Rectangle::new(Point::new(body.top_left.x + body.size.width as i32, body.top_left.y + 12), Size::new(6, 16))
+        .into_styled(PrimitiveStyle::with_fill(ink))
+        .draw(d)
+        .ok();
+    if mv == 0 {
+        return;
+    }
+    let percent = battery_percent(mv);
+    let inner_w = body.size.width - 12;
+    let level = (u32::from(percent) * inner_w).div_ceil(100);
+    Rectangle::new(body.top_left + Point::new(6, 6), Size::new(level, body.size.height - 12))
+        .into_styled(PrimitiveStyle::with_fill(ink))
+        .draw(d)
+        .ok();
+    let mut line = Str::<8>::new();
+    line.push_fmt(format_args!("{}%", percent));
+    text(d, line.as_str(), body.top_left.x - 12, layout::TOP_TEXT_Y, 2, Align::Right);
+}
+
+fn draw_digits(d: &mut Portrait<'_>, digits: &[u8], y: i32, size: DigitSize, gap: u32) {
+    let count = digits.len() as u32;
+    let total = count * size.width + count.saturating_sub(1) * gap;
+    let mut x = (WIDTH.saturating_sub(total) / 2) as i32;
+    for &digit in digits {
+        for r in digit_rects(Point::new(x, y), digit, size) {
+            r.into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(d).ok();
+        }
+        x += (size.width + gap) as i32;
+    }
+}
+
+/// The page number, most significant digit first, centred (at most four digits: `MAX_PAGE`).
+fn draw_number(d: &mut Portrait<'_>, n: u16) {
+    let mut digits = [0u8; 5];
+    let mut count = 0;
+    let mut rest = n;
+    loop {
+        digits[count] = (rest % 10) as u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 || count == digits.len() {
+            break;
+        }
+    }
+    digits[..count].reverse();
+    draw_digits(d, &digits[..count], layout::DIGITS.top_left.y, PAGE_DIGIT, layout::DIGIT_GAP);
+}
+
+/// The six digits of a passkey, leading zeros kept.
+fn draw_passkey(d: &mut Portrait<'_>, key: u32) {
+    let mut digits = [0u8; 6];
+    let mut divisor = 100_000;
+    for digit in &mut digits {
+        *digit = ((key / divisor) % 10) as u8;
+        divisor /= 10;
+    }
+    draw_digits(d, &digits, layout::PASSKEY.top_left.y, PASSKEY_DIGIT, layout::PASSKEY_GAP);
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::boxed::Box;
+    use std::string::String;
+    use std::vec::Vec;
+
+    use syncmark_core::{MAX_PAGE, Screen, SyncStatus};
+
+    use super::*;
+    use crate::Link;
+
+    const LABELS: Labels =
+        Labels { pair_hint: ["Hold RIGHT + SIDE UP", "5 s to pair"], help: ["help line one", "help line two"] };
+
+    fn view(page: u16) -> View {
+        View { screen: Screen { slot: 0, page, sync: SyncStatus::Idle, pending: 0, dropped: 0 }, battery_mv: 0, link: Link::Off, pairing: None }
+    }
+
+    fn rendered(v: &View) -> Box<Framebuffer> {
+        let mut fb = Box::new(Framebuffer::white());
+        render(v, &mut fb, &LABELS);
+        fb
+    }
+
+    /// ASCII art of the portrait screen, one character per 8 x 8 block.
+    fn ascii(fb: &Framebuffer) -> String {
+        let mut s = String::new();
+        for by in 0..HEIGHT / 8 {
+            for bx in 0..WIDTH / 8 {
+                let dark = black_in(fb, Rectangle::new(Point::new(bx as i32 * 8, by as i32 * 8), Size::new(8, 8)));
+                s.push(if dark >= 32 {
+                    '#'
+                } else if dark > 0 {
+                    '+'
+                } else {
+                    '.'
+                });
+            }
+            s.push('\n');
+        }
+        s
+    }
+
+    fn center(r: Rectangle) -> (u32, u32) {
+        let c = r.center();
+        (c.x as u32, c.y as u32)
+    }
+
+    #[test]
+    fn framebuffer_is_800_by_480_bytes() {
+        assert_eq!(core::mem::size_of::<Framebuffer>(), 48_000);
+        assert_eq!(BUFFER_LEN, 100 * 480);
+    }
+
+    #[test]
+    fn portrait_maps_90_degrees_clockwise_onto_the_native_layout() {
+        let mut fb = Box::new(Framebuffer::white());
+        // Portrait top-left is native column 0, bottom row (row 479): byte 479 * 100, MSB.
+        Pixel(Point::new(0, 0), BinaryColor::On).draw(&mut Portrait(&mut fb)).unwrap();
+        assert_eq!(fb.0[479 * 100], 0x7f);
+        // Portrait bottom-right is native (799, 0): byte 99, LSB.
+        Pixel(Point::new(479, 799), BinaryColor::On).draw(&mut Portrait(&mut fb)).unwrap();
+        assert_eq!(fb.0[99], 0xfe);
+        // Portrait (10, 0) -> native (0, 469).
+        Pixel(Point::new(10, 0), BinaryColor::On).draw(&mut Portrait(&mut fb)).unwrap();
+        assert_eq!(fb.0[469 * 100], 0x7f);
+        assert!(is_black(&fb, 10, 0) && is_black(&fb, 0, 0) && is_black(&fb, 479, 799));
+        assert_eq!(fb.0.iter().filter(|&&b| b != 0xff).count(), 3);
+        // Out of range is ignored.
+        Pixel(Point::new(480, 0), BinaryColor::On).draw(&mut Portrait(&mut fb)).unwrap();
+        Pixel(Point::new(-1, 800), BinaryColor::On).draw(&mut Portrait(&mut fb)).unwrap();
+        assert_eq!(fb.0.iter().filter(|&&b| b != 0xff).count(), 3);
+    }
+
+    #[test]
+    fn scaled_text_is_bigger() {
+        let mut small = Box::new(Framebuffer::white());
+        let mut big = Box::new(Framebuffer::white());
+        text(&mut Portrait(&mut small), "8", 0, 0, 1, Align::Left);
+        text(&mut Portrait(&mut big), "8", 0, 0, 3, Align::Left);
+        let s = black_in(&small, Rectangle::new(Point::zero(), Size::new(10, 20)));
+        let b = black_in(&big, Rectangle::new(Point::zero(), Size::new(30, 60)));
+        assert!(s > 0);
+        assert_eq!(b, 9 * s);
+    }
+
+    #[test]
+    fn four_digit_page_fills_the_digit_area_and_nothing_else_around_it() {
+        let fb = rendered(&view(8888));
+        let ink = black_in(&fb, layout::DIGITS);
+        // An 8 lights all seven segments: much more than half of each 100 x 250 box.
+        assert!(ink > 4 * 12_000, "{ink}\n{}", ascii(&fb));
+        let above = black_in(&fb, Rectangle::new(Point::new(0, 172), Size::new(WIDTH, 16)));
+        let below = black_in(&fb, Rectangle::new(Point::new(0, 442), Size::new(WIDTH, 150)));
+        assert_eq!(above + below, 0, "{}", ascii(&fb));
+        assert!(!is_black(&fb, 8, 300) && !is_black(&fb, 472, 300), "margins stay white");
+        const { assert!(4 * layout::DIGIT_W + 3 * layout::DIGIT_GAP <= WIDTH - 2 * layout::MARGIN as u32) };
+        const { assert!(MAX_PAGE < 10_000, "four digits") };
+    }
+
+    #[test]
+    fn page_digits_read_back_in_order() {
+        // 1207: check each digit's segments by their centres.
+        let fb = rendered(&view(1207));
+        let total = 4 * layout::DIGIT_W + 3 * layout::DIGIT_GAP;
+        let x0 = ((WIDTH - total) / 2) as i32;
+        let read: Vec<Option<u8>> = (0..4)
+            .map(|i| {
+                let at = Point::new(x0 + i * (layout::DIGIT_W + layout::DIGIT_GAP) as i32, layout::DIGITS.top_left.y);
+                let all: Vec<Rectangle> = digit_rects(at, 8, PAGE_DIGIT).collect();
+                (0..10u8).find(|&d| {
+                    let lit: Vec<Rectangle> = digit_rects(at, d, PAGE_DIGIT).collect();
+                    all.iter().all(|seg| {
+                        let (cx, cy) = center(*seg);
+                        is_black(&fb, cx, cy) == lit.contains(seg)
+                    })
+                })
+            })
+            .collect();
+        assert_eq!(read, [Some(1), Some(2), Some(0), Some(7)], "{}", ascii(&fb));
+    }
+
+    #[test]
+    fn each_page_renders_differently() {
+        let images: Vec<Box<Framebuffer>> = [0, 1, 9, 10, 99, 100, 9999].iter().map(|&p| rendered(&view(p))).collect();
+        for i in 0..images.len() {
+            for j in i + 1..images.len() {
+                assert!(images[i] != images[j], "{i} and {j} render the same");
+            }
+        }
+    }
+
+    #[test]
+    fn slot_status_pending_and_help_are_drawn_where_expected() {
+        let base = rendered(&view(5));
+        assert_eq!(black_in(&base, layout::STATUS), 0, "idle: no status");
+        assert_eq!(black_in(&base, layout::PENDING), 0, "nothing pending");
+        assert!(black_in(&base, layout::HELP) > 0, "help lines");
+
+        let mut v = view(5);
+        v.screen.slot = 3;
+        assert!(black_in(&rendered(&v), layout::TOP_BAR) != black_in(&base, layout::TOP_BAR));
+
+        let mut v = view(5);
+        v.screen.sync = SyncStatus::Failed;
+        assert!(black_in(&rendered(&v), layout::STATUS) > 0);
+        v.screen.sync = SyncStatus::Idle;
+        v.screen.pending = 42;
+        let fb = rendered(&v);
+        assert_eq!(black_in(&fb, layout::STATUS), 0);
+        assert!(black_in(&fb, layout::PENDING) > 0);
+        v.screen.dropped = 1;
+        assert!(black_in(&rendered(&v), layout::PENDING) > black_in(&fb, layout::PENDING), "! marker");
+        v.link = Link::Searching;
+        assert!(black_in(&rendered(&v), layout::STATUS) > 0);
+    }
+
+    #[test]
+    fn battery_icon_and_percent() {
+        let inside = Rectangle::new(layout::BATTERY.top_left + Point::new(6, 6), layout::BATTERY.size - Size::new(12, 12));
+        let percent_area = Rectangle::new(Point::new(240, layout::TOP_TEXT_Y), Size::new(120, 40));
+        let mut v = view(1);
+        let unknown = rendered(&v);
+        v.battery_mv = 3700;
+        let some = rendered(&v);
+        v.battery_mv = 4200;
+        let full = rendered(&v);
+        assert_eq!(black_in(&unknown, inside), 0);
+        assert_eq!(black_in(&unknown, percent_area), 0, "no percent when unknown");
+        assert!(black_in(&some, percent_area) > 0);
+        let (a, b) = (black_in(&some, inside), black_in(&full, inside));
+        assert!(0 < a && a < b);
+        assert_eq!(b, inside.size.width * inside.size.height);
+    }
+
+    #[test]
+    fn low_battery_shows_when_idle() {
+        let mut v = view(1);
+        v.battery_mv = 3400;
+        assert!(black_in(&rendered(&v), layout::STATUS) > 0);
+    }
+
+    fn pairing(p: Pairing) -> Box<Framebuffer> {
+        let mut v = view(123);
+        v.pairing = Some(p);
+        rendered(&v)
+    }
+
+    #[test]
+    fn passkey_shows_six_digits_with_leading_zeros() {
+        let fb = pairing(Pairing::Passkey(42_917));
+        let total = 6 * layout::PASSKEY_DIGIT_W + 5 * layout::PASSKEY_GAP;
+        let x0 = ((WIDTH - total) / 2) as i32;
+        let read: Vec<Option<u8>> = (0..6)
+            .map(|i| {
+                let at = Point::new(x0 + i * (layout::PASSKEY_DIGIT_W + layout::PASSKEY_GAP) as i32, layout::PASSKEY.top_left.y);
+                let all: Vec<Rectangle> = digit_rects(at, 8, PASSKEY_DIGIT).collect();
+                (0..10u8).find(|&d| {
+                    let lit: Vec<Rectangle> = digit_rects(at, d, PASSKEY_DIGIT).collect();
+                    all.iter().all(|seg| {
+                        let (cx, cy) = center(*seg);
+                        is_black(&fb, cx, cy) == lit.contains(seg)
+                    })
+                })
+            })
+            .collect();
+        assert_eq!(read, [Some(0), Some(4), Some(2), Some(9), Some(1), Some(7)], "{}", ascii(&fb));
+        const { assert!(6 * layout::PASSKEY_DIGIT_W + 5 * layout::PASSKEY_GAP <= WIDTH - 2 * layout::MARGIN as u32) };
+    }
+
+    #[test]
+    fn pairing_screens_replace_the_page_and_differ() {
+        let page = rendered(&view(123));
+        let waiting = pairing(Pairing::Waiting);
+        assert!(waiting != page);
+        assert_eq!(black_in(&waiting, layout::PASSKEY), 0, "no passkey yet");
+        assert!(black_in(&waiting, layout::PAIR_TEXT) > 0);
+        assert!(black_in(&waiting, layout::STATUS) > 0);
+        let states = [Pairing::Waiting, Pairing::Passkey(1), Pairing::Paired, Pairing::Failed, Pairing::NotPaired];
+        for (i, a) in states.iter().enumerate() {
+            for b in &states[i + 1..] {
+                assert!(pairing(*a) != pairing(*b), "{a:?} and {b:?} render the same");
+            }
+        }
+    }
+
+    #[test]
+    fn not_paired_names_the_gesture_from_the_labels() {
+        let fb = pairing(Pairing::NotPaired);
+        let hint = Rectangle::new(Point::new(0, layout::PAIR_TEXT.top_left.y + 48), Size::new(WIDTH, 88));
+        assert!(black_in(&fb, hint) > 0);
+        let mut other = LABELS;
+        other.pair_hint = ["x", "y"];
+        let mut v = view(1);
+        v.pairing = Some(Pairing::NotPaired);
+        let mut fb2 = Box::new(Framebuffer::white());
+        render(&v, &mut fb2, &other);
+        assert!(black_in(&fb2, hint) < black_in(&fb, hint));
+    }
+
+    /// `cargo test -p syncmark-display screen426_preview -- --ignored --nocapture` prints the
+    /// X4 screens as ASCII art.
+    #[test]
+    #[ignore = "prints previews"]
+    fn screen426_preview() {
+        let mut v = view(1207);
+        v.battery_mv = 3850;
+        v.screen.pending = 12;
+        v.screen.sync = SyncStatus::Synced;
+        v.screen.slot = 1;
+        let mut fb = Box::new(Framebuffer::white());
+        render(&v, &mut fb, &X4_LABELS);
+        std::println!("{}", ascii(&fb));
+        v.pairing = Some(Pairing::Passkey(42_917));
+        render(&v, &mut fb, &X4_LABELS);
+        std::println!("{}", ascii(&fb));
+    }
+
+    #[test]
+    fn label_lengths_fit() {
+        for labels in [LABELS, X4_LABELS] {
+            for s in labels.pair_hint {
+                assert!(s.len() * 20 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
+            }
+            for s in labels.help {
+                assert!(s.len() * 10 <= (WIDTH - 2 * layout::MARGIN as u32) as usize, "{s}");
+            }
+        }
+    }
+}

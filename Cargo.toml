@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/syncmark-core", "crates/syncmark-display", "crates/syncmark-companion", "app/rust"]
-# The nRF52840 firmware builds for thumbv7em-none-eabihf with its own lockfile; see firmware/README.md.
-exclude = ["firmware"]
+# The firmwares build for their MCU targets with their own lockfiles: firmware/ (nRF52840,
+# thumbv7em-none-eabihf) and firmware-esp/ (Xteink X4, ESP32-C3, riscv32imc-unknown-none-elf).
+exclude = ["firmware", "firmware-esp"]
 
 [workspace.package]
 edition = "2024"
