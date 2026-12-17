@@ -9,6 +9,9 @@
 //! - [`layout`]: where the firmware and the saved state sit in flash on each board, and the checks
 //!   that keep the storage away from the bootloader.
 //! - [`pairing`]: which BLE connections may sync (bonded phone only; pairing mode).
+//! - [`esp_partition`]: the ESP-IDF partition table, checked by the ESP32-C3 firmware (Xteink X4)
+//!   before it writes its storage.
+//! - [`ladder`]: the Xteink X4's resistor-ladder buttons (ADC readings to pressed buttons).
 //!
 //! The companion's software-only "virtual bookmark" runs this same state machine, so both
 //! products produce identical page events.
@@ -16,6 +19,8 @@
 
 pub mod bookmark;
 pub mod buttons;
+pub mod esp_partition;
+pub mod ladder;
 pub mod layout;
 pub mod pairing;
 pub mod persist;

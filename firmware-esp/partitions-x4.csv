@@ -1,0 +1,10 @@
+# Xteink X4 partition table: identical to the stock firmware's and CrossPoint's partitions.csv
+# (CrossPoint's web flasher recognises an X4 by this table). SyncMark goes into app0 and keeps
+# its storage in the first 144 KiB of spiffs (0xC90000..0xCB4000); see syncmark_core::layout::X4.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x640000,
+app1,     app,  ota_1,   0x650000,0x640000,
+spiffs,   data, spiffs,  0xc90000,0x360000,
+coredump, data, coredump,0xFF0000,0x10000,
