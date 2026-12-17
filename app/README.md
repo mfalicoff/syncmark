@@ -9,6 +9,14 @@ Screens: BookOrbit login (KOReader sync user), the virtual bookmark (4 slots, Up
 a book picker that reads the BookOrbit library, and the SyncMark device screen (pair / unpair,
 last sync, battery, pages, "use phone as bookmark").
 
+<p>
+  <img src="screenshots/sign-in.png" width="230" alt="Connect to BookOrbit: server, KOReader username and password">
+  <img src="screenshots/choose-book.png" width="230" alt="Choose a book: the paper copy's page count and current page">
+  <img src="screenshots/bookmark.png" width="230" alt="The virtual bookmark on page 102 of the test book, with page times waiting to sync">
+</p>
+
+iOS Simulator (iPhone 18 Pro) against the test BookOrbit, captured during `e2e/app_sim.sh`.
+
 ## SyncMark hardware over Bluetooth
 
 **Plugin: [universal_ble](https://pub.dev/packages/universal_ble)** (3.5.x, BSD-3-Clause,
