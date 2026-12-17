@@ -133,8 +133,9 @@ Sync on the left (Y 122), all outside the book. See
 
 ### Mass
 
-About **42 g** (plate 15.7, frame 11.0, cell 6, PCB 3.7, panel 2.2, USB-C, window and the rest ~4). The
-requirement M3 says <= 25 g; see open questions.
+About **42 g** (plate 15.7, frame 11.0, cell 6, PCB 3.7, panel 2.2, USB-C, window and the rest ~4).
+Accepted by the owner on 2026-12-16 (requirement M3 updated): the stiff steel plate protects the
+glass panel, and weight can come down in a later revision.
 
 ## What to order
 
@@ -144,7 +145,7 @@ Prices checked 2026-12-16; **estimate** marks numbers without a published price.
 |---|---|---|---|
 | Frame | [JLC3DP](https://jlc3dp.com/3d-printing-quote) SLA, **JLC Black resin** or 9600 white resin; upload `out/frame.stl`; finish: sanded (no spray paint: 0.1 mm coats would close the 0.4 mm flexure slots) | 9.1 cm^3, ~11 g; rules: wall >= 0.8, hole >= 1.0, fit clearance 0.2, +-0.2 mm ([guideline](https://jlc3dp.com/help/article/3d-printing-design-guideline)) | **$3-6 estimate** (no per-gram resin price published; MJF PA12 would be ~$3 at $0.275/g) + shipping ~$8-20 estimate |
 | Back plate | [OSH Cut](https://www.oshcut.com/materialdetails/stainless-steel-shim-stock-304-18-8-hardened) 304 hardened shim stock **0.012" (0.30 mm)**, upload `out/back-plate.dxf`, add deburring | +-0.0006"; min hole 0.010", min part 0.1" (all features here are far larger) | **instant quote only, ~$10-25 estimate** |
-| Plate, alternative | JLCPCB SMT stencil, 304 laser-cut, 0.30 mm "special thickness"; draw the plate as an aperture and ask support to keep the cut-out piece | +-0.003 mm cutting | ~$7-10 estimate (stencil + 0.3 mm surcharge); unverified that they accept it |
+| Plate, not used | JLCPCB SMT stencil, 304 laser-cut, 0.30 mm "special thickness"; would need the plate drawn as an aperture and support keeping the cut-out piece | +-0.003 mm cutting | ~$7-10 estimate; unverified that they accept it, so OSH Cut is the chosen source |
 | Tape | 3M **468MP** 200MP transfer tape, 6" x 6" sheet ([CS Hyde](https://cshyde.com/printitem/3m-products/3m-adhesive-transfer-tapes/3m-468mp)) | 0.13 mm; one sheet covers the plate (47 x 148 mm) and the window ring | $2.69 per sheet (enough for ~2 units) |
 | Window | 0.020" (0.5 mm) clear polycarbonate film, e.g. [Zoro 24 x 48"](https://www.zoro.com/zoro-select-colorless-polycarbonate-film-stock-48-l-x-24-w-x-0020-thick-bulk-pf-pc-82/i/G1491533/); cut 33 x 33 mm by hand, trim each corner 1.5 mm at 45 degrees | | $17.85 per sheet (hundreds of windows); ~$0.10 of material |
 
@@ -193,18 +194,22 @@ largest single line for one unit; order the frame with the PCB/PCBA order to sha
   the resin (peel a test strip after 72 h).
 - **Bending**: flex the assembled dummy by hand and under a stack of books before fitting a panel.
 
-## Open questions for the owner
+## Decisions (2026-12-16)
 
-1. **Mass ~42 g vs the 25 g target.** Options: accept it; 0.4 mm 6061 aluminium plate (~34 g,
-   85 % of the steel's stiffness, +0.1 mm); 0.2 mm steel (~38 g, a third of the stiffness).
-2. **49 mm wide** (not 48) so the cell fits with 0.5 mm a side; and the 4.38 mm head reaches
-   ~24 mm into the book (PCB and ZIF below the display). OK?
-3. **PCB 1.2 mm** instead of 0.6 (USB-C sink depth). ALPS's SKSL spec says the board "shall be
+| Topic | Decision |
+|---|---|
+| Mass | ~42 g accepted (0.3 mm steel plate kept for stiffness) |
+| Buttons | Up / Down on the right edge, Sync on the left |
+| Material | SLA resin (JLC Black) for the first prints; MJF PA12 only if the resin flexures crack |
+| Lanyard hole | Kept |
+| Plate source | OSH Cut, 0.012" (0.30 mm) 304 shim stock: the only source with that thickness confirmed. The JLCPCB stencil route is unverified and stencils are made for apertures, not cut-out parts |
+
+## Open questions
+
+1. **49 mm wide** (not 48) so the cell fits with 0.5 mm a side; and the 4.38 mm head reaches
+   ~24 mm into the book (PCB and ZIF below the display).
+2. **PCB 1.2 mm** instead of 0.6 (USB-C sink depth). ALPS's SKSL spec says the board "shall be
    0.6 mm"; on 1.2 mm the switch's lower body hangs free in the notch. Ask ALPS, or test on the
    first board.
-4. **Cell termination**: PowerStream lists no leads/connector for PGEB016144. Ask them to fit
+3. **Cell termination**: PowerStream lists no leads/connector for PGEB016144. Ask them to fit
    leads with a Pico-EZmate Slim plug, or have the PCB assembler weld the tabs.
-5. **Buttons**: Up/Down on the right edge, Sync on the left. Swap for left-handed use?
-6. **Material/colour**: black resin (looks best, brittle) or MJF PA12 (tough, grainy, 1.0 mm walls).
-7. **Plate source**: OSH Cut (known material, quote on upload) or try the JLCPCB stencil route.
-8. **Lanyard hole**: keep it?

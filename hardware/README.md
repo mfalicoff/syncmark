@@ -83,8 +83,9 @@ Agreed with the owner:
 1. ~~Who prints the frame and who cuts the back plate?~~ The enclosure CAD assumes a print
    service, JLC3DP SLA resin (wall >= 0.8 mm, so the face is 1.0 mm, not the 0.6 mm assumed
    before), and OSH Cut 0.012" 304 shim stock for the plate (SendCutSend has no stainless under
-   0.76 mm). Costs and assembly: [enclosure/README.md](enclosure/README.md). Confirm whether you
-   own a printer.
-2. From the CAD: mass ~42 g vs the 25 g target, 49 mm width, 1.2 mm PCB, cell termination, button
-   sides, material, plate source, lanyard hole. See
-   [enclosure/README.md](enclosure/README.md#open-questions-for-the-owner).
+   0.76 mm). Costs and assembly: [enclosure/README.md](enclosure/README.md). The owner has no
+   printer: a print service it is.
+2. From the CAD, decided 2026-12-16: ~42 g accepted, Up/Down right and Sync left, SLA resin first,
+   lanyard hole kept, plate from OSH Cut. Still open: 49 mm width and the head's reach into the
+   book, the switch on a 1.2 mm PCB (ask ALPS), cell termination (ask PowerStream). See
+   [enclosure/README.md](enclosure/README.md#open-questions).

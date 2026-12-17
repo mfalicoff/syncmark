@@ -72,7 +72,7 @@ design for and verify on the prototype. Numbers in brackets are where the figure
 |---|---|---|
 | M1 | Total thickness | <= 5.0 mm (owner-accepted); stretch goal <= 4.0 mm. Breakdown in `stackup.md` |
 | M2 | Outline | About 48 x 150 mm approved 2026-12-16; the CAD makes it **49 x 150 mm** so the 44 mm cell fits inside 2.0 mm walls. The head (display, buttons, electronics, USB-C) sticks out of the book; the tail holds the battery between the pages. Layout: `enclosure/out/placement.png` |
-| M3 | Mass | <= 25 g. **Not met by the CAD: ~42 g**, of which the 0.3 mm steel plate is ~16 g (open question in `enclosure/README.md`) |
+| M3 | Mass | ~42 g accepted 2026-12-16 (was <= 25 g); the 0.3 mm steel plate is ~16 g of it and stays for stiffness |
 | M4 | Buttons | ALPS SKSLLAE010 (decided 2026-12-16): side-actuated, travel >= 0.15 mm with a clear click, actuation force 1.6-2.2 N, life >= 300k cycles for Up (300 turns/day for 3 years) |
 | M5 | Display window | Covers the panel; panel never carries a point load |
 | M6 | Pressure in a closed book | Survives a stack of books on top (target 5 kg spread over the face) with no panel crack: rigid glass panel behind a **0.3 mm 304 stainless back plate** bonded to a printed frame (decided 2026-12-16) |
