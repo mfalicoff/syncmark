@@ -20,5 +20,5 @@ pub use bookorbit::{
 };
 pub use companion::{Accepted, Companion, CompletedSync, SyncReceiver, UpdateBookError};
 pub use outbox::{FlushReport, Outbox};
-pub use reading::{PageStat, ReadingPolicy};
+pub use reading::{PageStat, ReadingPolicy, Session};
 pub use virtual_bookmark::VirtualBookmark;

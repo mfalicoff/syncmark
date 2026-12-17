@@ -168,26 +168,28 @@ impl Companion {
         let mut read = [false; SLOTS];
 
         for event in &sync.events {
-            let slot = usize::from(event.slot);
-            if slot >= SLOTS {
-                continue;
+            if let Some(read) = read.get_mut(usize::from(event.slot)) {
+                *read = true;
             }
-            read[slot] = true;
-            let total_pages = self.books[slot].as_ref().map_or(event.page, |b| b.total_pages);
-            let Some(stat) = self.policy.stat(event, boot_unix, total_pages) else { continue };
-            match &self.books[slot] {
-                Some(book) => {
-                    self.outbox.queue_stat(&book.document, stat);
-                    accepted.stats_queued += 1;
-                }
-                None => {
-                    self.held.push(HeldEvent {
-                        slot: event.slot,
-                        page: stat.page,
-                        start_time: stat.start_time,
-                        duration_seconds: stat.duration_seconds,
-                    });
-                    accepted.held += 1;
+        }
+        for session in self.policy.sessions(&sync.events, &sync.status.pages) {
+            let slot = usize::from(session.slot);
+            let total_pages = self.books[slot].as_ref().map_or(session.last_page, |b| b.total_pages);
+            for stat in self.policy.stats(&session, boot_unix, total_pages) {
+                match &self.books[slot] {
+                    Some(book) => {
+                        self.outbox.queue_stat(&book.document, stat);
+                        accepted.stats_queued += 1;
+                    }
+                    None => {
+                        self.held.push(HeldEvent {
+                            slot: session.slot,
+                            page: stat.page,
+                            start_time: stat.start_time,
+                            duration_seconds: stat.duration_seconds,
+                        });
+                        accepted.held += 1;
+                    }
                 }
             }
         }
