@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Android 13+ themed (monochrome) icon: only the alpha channel is used. -->
+  <defs>
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="white"/>
+      <g transform="translate(512 512) scale(1)">
+        <g fill="none" stroke="black" stroke-width="40" stroke-linecap="round">
+          <path d="M -103 -77.6 A 110 110 0 0 1 96 -80"/>
+          <path d="M 103 -2.4 A 110 110 0 0 1 -96 0"/>
+        </g>
+        <g fill="black" stroke="black" stroke-width="8" stroke-linejoin="round">
+          <path d="M 141 -91 L 65 -64 L 119 -30 Z"/>
+          <path d="M -141 11 L -65 -16 L -119 -50 Z"/>
+        </g>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#cut)">
+    <path transform="translate(512 512) scale(1)" d="M-170 -330 h340 a36 36 0 0 1 36 36 V330 L0 200 L-206 330 V-294 a36 36 0 0 1 36 -36 z" fill="#FFFFFF"/>
+  </g>
+</svg>

@@ -232,6 +232,14 @@ flutter analyze
 flutter test                           # builds the Rust library for the host and loads it
 ```
 
+## App icon
+
+The icon is drawn in `assets/logo/` (`logo.svg`; `foreground.svg` and `monochrome.svg` for Android's
+adaptive and themed icons). After editing an SVG, render the PNGs at 1024 px (e.g. `resvg -w 1024 -h 1024
+logo.svg logo.png`) and run `flutter pub run flutter_launcher_icons`. That tool rewrites
+`ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS` in the Xcode project to `AppIcon`;
+revert `project.pbxproj` afterwards.
+
 ## Network
 
 Plain `http` is allowed to LAN hosts on iOS (`NSAllowsLocalNetworking`) and everywhere on

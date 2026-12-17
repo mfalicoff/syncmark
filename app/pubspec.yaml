@@ -53,6 +53,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   integration_test:
     sdk: flutter
+  flutter_launcher_icons: ^0.14.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -102,3 +103,14 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# App icon: `dart run flutter_launcher_icons` regenerates every size from assets/logo/.
+flutter_launcher_icons:
+  image_path: assets/logo/logo.png
+  ios: true
+  remove_alpha_ios: true
+  android: true
+  min_sdk_android: 24
+  adaptive_icon_background: "#0E0E12"
+  adaptive_icon_foreground: assets/logo/foreground.png
+  adaptive_icon_monochrome: assets/logo/monochrome.png
