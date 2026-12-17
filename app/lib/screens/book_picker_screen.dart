@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../account.dart';
 import '../src/rust/api/syncmark.dart';
+import 'book_setup_screen.dart';
 
 /// Pick a BookOrbit book for the current slot and enter its print page count.
 class BookPickerScreen extends StatefulWidget {
@@ -53,24 +54,23 @@ class _BookPickerScreenState extends State<BookPickerScreen> {
   }
 
   Future<void> _choose(CatalogEntry entry) async {
-    final result = await showDialog<(int, int?)>(
-      context: context,
-      builder: (context) => _PagesDialog(title: entry.title),
+    final url = entry.downloadUrl;
+    final view = await Navigator.of(context).push<BookmarkView>(
+      MaterialPageRoute(
+        builder: (_) => BookSetupScreen(
+          app: widget.app,
+          entry: entry,
+          loadOutline: url == null
+              ? null
+              : () => fetchOutline(
+                  connection: widget.account.connection(),
+                  deviceId: widget.app.deviceId(),
+                  downloadUrl: url,
+                ),
+        ),
+      ),
     );
-    if (result == null || !mounted) return;
-    try {
-      var view = widget.app.assignBook(
-        document: entry.document!,
-        title: entry.title,
-        totalPages: result.$1,
-        pageOffset: 0,
-      );
-      final startPage = result.$2;
-      if (startPage != null && startPage > 0) view = widget.app.setPage(page: startPage);
-      if (mounted) Navigator.pop(context, view);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-    }
+    if (view != null && mounted) Navigator.pop(context, view);
   }
 
   @override
@@ -105,66 +105,6 @@ class _BookPickerScreenState extends State<BookPickerScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Asks for the paper copy's page count and, optionally, the current page. It owns its text
-/// controllers so they live until the dialog has finished closing.
-class _PagesDialog extends StatefulWidget {
-  const _PagesDialog({required this.title});
-
-  final String title;
-
-  @override
-  State<_PagesDialog> createState() => _PagesDialogState();
-}
-
-class _PagesDialogState extends State<_PagesDialog> {
-  final _pages = TextEditingController();
-  final _current = TextEditingController();
-
-  @override
-  void dispose() {
-    _pages.dispose();
-    _current.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _pages,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Pages in your paper copy',
-              helperText: 'The last numbered page',
-            ),
-          ),
-          TextField(
-            controller: _current,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Page you are on (optional)'),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final total = int.tryParse(_pages.text);
-            if (total == null || total < 1) return;
-            Navigator.pop(context, (total, int.tryParse(_current.text)));
-          },
-          child: const Text('Use this book'),
-        ),
-      ],
     );
   }
 }

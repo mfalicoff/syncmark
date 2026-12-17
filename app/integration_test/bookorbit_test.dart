@@ -2,7 +2,7 @@
 // sign in, pick the test book, read a few pages, sync, and check BookOrbit got it.
 //
 // Run through e2e/app_sim.sh, which starts BookOrbit and passes these --dart-define values:
-// BOOKORBIT_URL, KOSYNC_USER, KOSYNC_PASSWORD, BOOK_HASH, BOOKORBIT_ADMIN_USER,
+// BOOKORBIT_URL, KOSYNC_USER, KOSYNC_PASSWORD, BOOK_HASH, BOOK_BOOK_ID, BOOKORBIT_ADMIN_USER,
 // BOOKORBIT_ADMIN_PASSWORD.
 import 'dart:convert';
 import 'dart:io';
@@ -20,6 +20,7 @@ const serverUrl = String.fromEnvironment('BOOKORBIT_URL');
 const kosyncUser = String.fromEnvironment('KOSYNC_USER');
 const kosyncPassword = String.fromEnvironment('KOSYNC_PASSWORD');
 const bookHash = String.fromEnvironment('BOOK_HASH');
+const bookId = String.fromEnvironment('BOOK_BOOK_ID');
 const adminUser = String.fromEnvironment('BOOKORBIT_ADMIN_USER');
 const adminPassword = String.fromEnvironment('BOOKORBIT_ADMIN_PASSWORD');
 
@@ -82,7 +83,7 @@ Future<int> totalReadingSeconds() async {
       client.close();
     }
   }();
-  final json = await getJson('/books/1/sessions', {'authorization': 'Bearer $_adminToken'}) as Map<String, dynamic>;
+  final json = await getJson('/books/$bookId/sessions', {'authorization': 'Bearer $_adminToken'}) as Map<String, dynamic>;
   return (json['stats']['totalSeconds'] as num).toInt();
 }
 
@@ -120,10 +121,14 @@ void main() {
     await tester.pumpAndSettle();
     await waitFor(tester, find.text('SyncMark Test Book'));
     await tester.tap(find.text('SyncMark Test Book'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Pages in your paper copy'), '$totalPages');
-    await tester.enterText(find.widgetWithText(TextField, 'Page you are on (optional)'), '100');
-    await tester.tap(find.text('Use this book'));
+    // The setup screen downloads the ebook to read its chapters; wait for that to finish.
+    await waitFor(tester, find.byKey(const Key('pages')));
+    await waitFor(tester, find.byKey(const Key('ebook-first')));
+    await tester.enterText(find.byKey(const Key('pages')), '$totalPages');
+    await tester.enterText(find.byKey(const Key('current')), '100');
+    // No story pages: plain page ratio, so the expected position is page / total.
+    await tester.ensureVisible(find.byKey(const Key('save')));
+    await tester.tap(find.byKey(const Key('save')));
     await tester.pumpAndSettle();
     expect(find.text('SyncMark Test Book'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('page'))).data, '100');

@@ -7,12 +7,13 @@
 pub mod book;
 pub mod bookorbit;
 pub mod companion;
+pub mod epub;
 pub mod koreader_hash;
 pub mod outbox;
 pub mod reading;
 pub mod virtual_bookmark;
 
-pub use book::{Book, BookError};
+pub use book::{Book, BookError, StoryMapping};
 pub use bookorbit::{
     BookOrbitClient, BookStats, CatalogBook, CatalogFile, CatalogPage, Credentials, DeviceInfo, ProgressSync, ProgressUpdate,
     ReadingStatsSync, RemoteProgress, StatsUploadResult, SyncError,

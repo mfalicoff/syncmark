@@ -38,8 +38,9 @@ firmware and the power numbers get validated before a custom PCB is ordered.
 
 ## Assumptions
 
-- **No hand-soldering by the owner.** The prototype is solderless (dev kit + jumper wires). The
-  custom board is fully assembled by the PCB house (JLCPCB/PCBWay); the e-paper FPC goes into an
+- **No hand-soldering by the owner.** The prototype is solderless (phase 1: dev kit + jumper
+  wires; phase 2: a factory-assembled Seeed EN04 board with plug-in panel and battery). The custom
+  board is fully assembled by the PCB house (JLCPCB/PCBWay); the e-paper FPC goes into an
   on-board ZIF connector and the battery plugs in (or the cell vendor/assembler attaches it).
 - nRF52840 is the MCU. ESP32-C3 is the only alternative worth keeping in mind, and only if direct
   Wi-Fi to BookOrbit is ever wanted (thicker module, higher sleep current, no Renode).

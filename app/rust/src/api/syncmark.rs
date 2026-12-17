@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use flutter_rust_bridge::frb;
 use serde::{Deserialize, Serialize};
 use syncmark_companion::virtual_bookmark::VirtualBookmarkState;
-use syncmark_companion::{Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, SyncReceiver, VirtualBookmark};
+use syncmark_companion::{Book, BookOrbitClient, Companion, Credentials, DeviceInfo, Outbox, StoryMapping, SyncReceiver, VirtualBookmark};
 use syncmark_core::protocol::{self, Control};
 use syncmark_core::{Input, SLOTS};
 
@@ -38,6 +38,9 @@ pub struct SlotBook {
     pub document: String,
     pub total_pages: u16,
     pub page_offset: i16,
+    /// Paper pages where the story starts and ends, when the book is lined up with the ebook.
+    pub story_first_page: Option<u16>,
+    pub story_last_page: Option<u16>,
 }
 
 pub struct BookmarkView {
@@ -114,6 +117,31 @@ pub struct CatalogEntry {
     pub formats: Vec<String>,
     /// The document id to sync against; `None` if BookOrbit has no hash for any file yet.
     pub document: Option<String>,
+    /// Where to download that file (for [`fetch_outline`]).
+    pub download_url: Option<String>,
+}
+
+/// A table-of-contents entry of the ebook, placed as a fraction of the book.
+pub struct OutlineItem {
+    pub title: String,
+    pub depth: u8,
+    pub start: f64,
+    pub end: f64,
+}
+
+pub struct EbookOutline {
+    pub entries: Vec<OutlineItem>,
+    /// Best guesses at the first and last story chapters (indexes into `entries`).
+    pub suggested_first: u32,
+    pub suggested_last: u32,
+}
+
+/// Where the story is in the paper copy (pages) and in the ebook (from an [`EbookOutline`]).
+pub struct StorySetup {
+    pub paper_first: u16,
+    pub paper_last: u16,
+    pub ebook_start: f64,
+    pub ebook_end: f64,
 }
 
 pub struct CatalogResult {
@@ -149,6 +177,17 @@ pub fn check_connection(connection: Connection, device_id: String) -> Result<()>
 }
 
 /// One page of the BookOrbit library, for the book picker.
+/// Download the ebook and read its chapters, to line a paper edition up with it.
+pub fn fetch_outline(connection: Connection, device_id: String, download_url: String) -> Result<EbookOutline> {
+    let epub = client(&connection, &device_id).download(&download_url).map_err(|e| anyhow!(e))?;
+    let outline = syncmark_companion::epub::outline(&epub)?;
+    Ok(EbookOutline {
+        suggested_first: outline.suggested_first as u32,
+        suggested_last: outline.suggested_last as u32,
+        entries: outline.entries.into_iter().map(|e| OutlineItem { title: e.title, depth: e.depth, start: e.start, end: e.end }).collect(),
+    })
+}
+
 pub fn fetch_catalog(connection: Connection, device_id: String, cursor: Option<String>) -> Result<CatalogResult> {
     let page = client(&connection, &device_id).catalog_page(cursor.as_deref()).map_err(|e| anyhow!(e))?;
     Ok(CatalogResult {
@@ -157,6 +196,7 @@ pub fn fetch_catalog(connection: Connection, device_id: String, cursor: Option<S
             .into_iter()
             .map(|b| CatalogEntry {
                 document: b.document().map(str::to_owned),
+                download_url: b.document_file().and_then(|f| f.download_url.clone()),
                 formats: b.files.iter().map(|f| f.format.clone()).collect(),
                 title: b.title,
                 authors: b.authors,
@@ -334,9 +374,26 @@ impl SyncMarkApp {
 
     /// Put a BookOrbit book in the current slot.
     #[frb(sync)]
-    pub fn assign_book(&self, document: String, title: String, total_pages: u16, page_offset: i16) -> Result<BookmarkView> {
+    /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
+    /// pages map proportionally, shifted by `page_offset`.
+    pub fn assign_book(
+        &self,
+        document: String,
+        title: String,
+        total_pages: u16,
+        page_offset: i16,
+        story: Option<StorySetup>,
+    ) -> Result<BookmarkView> {
         let mut book = Book::new(&document, &title, total_pages)?;
         book.page_offset = page_offset;
+        if let Some(s) = story {
+            book = book.with_story(StoryMapping {
+                paper_first: s.paper_first,
+                paper_last: s.paper_last,
+                ebook_start: s.ebook_start,
+                ebook_end: s.ebook_end,
+            })?;
+        }
         let mut s = self.lock();
         let slot = s.bookmark.slot;
         s.companion.assign(slot, Some(book));
@@ -536,6 +593,8 @@ fn view_of(s: &Saved) -> BookmarkView {
             document: b.document.clone(),
             total_pages: b.total_pages,
             page_offset: b.page_offset,
+            story_first_page: b.story.map(|s| s.paper_first),
+            story_last_page: b.story.map(|s| s.paper_last),
         }),
         pending_stats: (s.companion.outbox.pending_stats() + in_flight.map_or(0, Outbox::pending_stats)) as u32,
         pending_progress: (s.companion.outbox.pending_progress().len() + in_flight.map_or(0, |o| o.pending_progress().len())) as u32,
@@ -564,7 +623,7 @@ mod tests {
         let path = dir.path().join("syncmark.json").to_string_lossy().into_owned();
 
         let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
         app.press_at(Button::Up, T0 + 60).unwrap();
         let view = app.press_at(Button::Up, T0 + 120).unwrap();
         assert_eq!((view.page, view.pending_stats, view.pending_progress), (3, 2, 1));
@@ -592,7 +651,22 @@ mod tests {
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
         assert_eq!(app.select_slot(2).unwrap().slot, 2);
         assert!(app.select_slot(9).is_err());
-        assert!(app.assign_book("nope".into(), "x".into(), 10, 0).is_err());
+        assert!(app.assign_book("nope".into(), "x".into(), 10, 0, None).is_err());
+    }
+
+    #[test]
+    fn story_mapping_is_applied_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
+        let story = |first, last| StorySetup { paper_first: first, paper_last: last, ebook_start: 0.125, ebook_end: 0.75 };
+        let view = app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 250))).unwrap();
+        let book = view.book.unwrap();
+        assert_eq!((book.story_first_page, book.story_last_page), (Some(11), Some(250)));
+
+        let view = app.set_page(251).unwrap();
+        assert_eq!(view.percentage, Some(0.75), "first page after the story = end of the ebook's story");
+        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(250, 11))).is_err());
+        assert!(app.assign_book(DOC.into(), "Dune".into(), 320, 0, Some(story(11, 400))).is_err());
     }
 
     struct NoDisplay;
@@ -622,7 +696,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (app, path) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
         app.pair_device("AA:BB:CC:DD:EE:FF".into(), "SyncMark".into()).unwrap();
 
         // The hardware: 30 page turns a minute apart (more than one Events frame), then Sync.
@@ -682,7 +756,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (app, _) = temp_app(&dir);
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
         let mut bookmark = Bookmark::<8>::new(0);
         let mut link = Notifications::default();
         bookmark.handle(Input::Up, 60, &mut NoDisplay, &mut link);
@@ -726,7 +800,7 @@ mod tests {
     fn failed_sync_keeps_everything_queued() {
         let dir = tempfile::tempdir().unwrap();
         let app = SyncMarkApp::open_at(dir.path().join("s.json").to_string_lossy().into_owned(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
         app.press_at(Button::Up, T0 + 60).unwrap();
         let result = app
             .sync_now(Connection {

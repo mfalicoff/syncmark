@@ -28,5 +28,7 @@ echo "== Companion against BookOrbit"
 nix develop -c cargo test -q -p syncmark-companion --test bookorbit_e2e -- --ignored --test-threads=1
 
 echo "== Web reader opens at the pushed position (Playwright)"
-nix develop .#e2e -c python3 e2e/web/reader_position.py 70 "$root/e2e/.state"
+nix develop .#e2e -c python3 e2e/web/reader_position.py --push 70 --expect-chapter 22 --out "$root/e2e/.state"
+echo "== Different editions: end of the paper story opens the ebook's last chapter (Playwright)"
+nix develop .#e2e -c python3 e2e/web/reader_position.py --book LOPSIDED --expect-chapter 20 --out "$root/e2e/.state"
 echo "== All end-to-end checks passed"

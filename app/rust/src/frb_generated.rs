@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -485274520;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 817619342;
 
 // Section: executor
 
@@ -68,6 +68,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_assign_book_impl(
             let api_title = <String>::sse_decode(&mut deserializer);
             let api_total_pages = <u16>::sse_decode(&mut deserializer);
             let api_page_offset = <i16>::sse_decode(&mut deserializer);
+            let api_story = <Option<crate::api::syncmark::StorySetup>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
                 let mut api_that_guard = None;
@@ -87,6 +88,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_assign_book_impl(
                     api_title,
                     api_total_pages,
                     api_page_offset,
+                    api_story,
                 )?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -666,6 +668,34 @@ fn wire__crate__api__syncmark__fetch_catalog_impl(
         },
     )
 }
+fn wire__crate__api__syncmark__fetch_outline_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fetch_outline",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_connection = <crate::api::syncmark::Connection>::sse_decode(&mut deserializer);
+            let api_device_id = <String>::sse_decode(&mut deserializer);
+            let api_download_url = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
+                    let output_ok = crate::api::syncmark::fetch_outline(api_connection, api_device_id, api_download_url)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__syncmark__init_app_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -809,7 +839,14 @@ impl SseDecode for crate::api::syncmark::CatalogEntry {
         let mut var_authors = <Vec<String>>::sse_decode(deserializer);
         let mut var_formats = <Vec<String>>::sse_decode(deserializer);
         let mut var_document = <Option<String>>::sse_decode(deserializer);
-        return crate::api::syncmark::CatalogEntry { title: var_title, authors: var_authors, formats: var_formats, document: var_document };
+        let mut var_downloadUrl = <Option<String>>::sse_decode(deserializer);
+        return crate::api::syncmark::CatalogEntry {
+            title: var_title,
+            authors: var_authors,
+            formats: var_formats,
+            document: var_document,
+            download_url: var_downloadUrl,
+        };
     }
 }
 
@@ -846,6 +883,20 @@ impl SseDecode for crate::api::syncmark::DeviceView {
         let mut var_lastSync = <Option<i64>>::sse_decode(deserializer);
         let mut var_status = <Option<crate::api::syncmark::HardwareStatus>>::sse_decode(deserializer);
         return crate::api::syncmark::DeviceView { id: var_id, name: var_name, last_sync: var_lastSync, status: var_status };
+    }
+}
+
+impl SseDecode for crate::api::syncmark::EbookOutline {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_entries = <Vec<crate::api::syncmark::OutlineItem>>::sse_decode(deserializer);
+        let mut var_suggestedFirst = <u32>::sse_decode(deserializer);
+        let mut var_suggestedLast = <u32>::sse_decode(deserializer);
+        return crate::api::syncmark::EbookOutline {
+            entries: var_entries,
+            suggested_first: var_suggestedFirst,
+            suggested_last: var_suggestedLast,
+        };
     }
 }
 
@@ -953,6 +1004,18 @@ impl SseDecode for Vec<crate::api::syncmark::CatalogEntry> {
     }
 }
 
+impl SseDecode for Vec<crate::api::syncmark::OutlineItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::syncmark::OutlineItem>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1054,6 +1117,17 @@ impl SseDecode for Option<crate::api::syncmark::SlotBook> {
     }
 }
 
+impl SseDecode for Option<crate::api::syncmark::StorySetup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::syncmark::StorySetup>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1076,6 +1150,17 @@ impl SseDecode for Option<Vec<u8>> {
     }
 }
 
+impl SseDecode for crate::api::syncmark::OutlineItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_depth = <u8>::sse_decode(deserializer);
+        let mut var_start = <f64>::sse_decode(deserializer);
+        let mut var_end = <f64>::sse_decode(deserializer);
+        return crate::api::syncmark::OutlineItem { title: var_title, depth: var_depth, start: var_start, end: var_end };
+    }
+}
+
 impl SseDecode for crate::api::syncmark::SlotBook {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1083,11 +1168,31 @@ impl SseDecode for crate::api::syncmark::SlotBook {
         let mut var_document = <String>::sse_decode(deserializer);
         let mut var_totalPages = <u16>::sse_decode(deserializer);
         let mut var_pageOffset = <i16>::sse_decode(deserializer);
+        let mut var_storyFirstPage = <Option<u16>>::sse_decode(deserializer);
+        let mut var_storyLastPage = <Option<u16>>::sse_decode(deserializer);
         return crate::api::syncmark::SlotBook {
             title: var_title,
             document: var_document,
             total_pages: var_totalPages,
             page_offset: var_pageOffset,
+            story_first_page: var_storyFirstPage,
+            story_last_page: var_storyLastPage,
+        };
+    }
+}
+
+impl SseDecode for crate::api::syncmark::StorySetup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_paperFirst = <u16>::sse_decode(deserializer);
+        let mut var_paperLast = <u16>::sse_decode(deserializer);
+        let mut var_ebookStart = <f64>::sse_decode(deserializer);
+        let mut var_ebookEnd = <f64>::sse_decode(deserializer);
+        return crate::api::syncmark::StorySetup {
+            paper_first: var_paperFirst,
+            paper_last: var_paperLast,
+            ebook_start: var_ebookStart,
+            ebook_end: var_ebookEnd,
         };
     }
 }
@@ -1156,7 +1261,8 @@ fn pde_ffi_dispatcher_primary_impl(
         13 => wire__crate__api__syncmark__SyncMarkApp_sync_now_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__syncmark__check_connection_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__syncmark__fetch_catalog_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__syncmark__fetch_outline_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1183,7 +1289,7 @@ fn pde_ffi_dispatcher_sync_impl(
         14 => wire__crate__api__syncmark__SyncMarkApp_unpair_device_impl(ptr, rust_vec_len, data_len),
         15 => wire__crate__api__syncmark__SyncMarkApp_view_impl(ptr, rust_vec_len, data_len),
         17 => wire__crate__api__syncmark__credential_key_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1253,6 +1359,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::CatalogEntry {
             self.authors.into_into_dart().into_dart(),
             self.formats.into_into_dart().into_dart(),
             self.document.into_into_dart().into_dart(),
+            self.download_url.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1312,6 +1419,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::DeviceView> for cra
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::EbookOutline {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.entries.into_into_dart().into_dart(),
+            self.suggested_first.into_into_dart().into_dart(),
+            self.suggested_last.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::EbookOutline {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::EbookOutline> for crate::api::syncmark::EbookOutline {
+    fn into_into_dart(self) -> crate::api::syncmark::EbookOutline {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::syncmark::FrameOutcome {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [self.control.into_into_dart().into_dart(), self.summary.into_into_dart().into_dart(), self.error.into_into_dart().into_dart()]
@@ -1366,6 +1490,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::HardwareSyncSummary
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::OutlineItem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.title.into_into_dart().into_dart(),
+            self.depth.into_into_dart().into_dart(),
+            self.start.into_into_dart().into_dart(),
+            self.end.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::OutlineItem {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::OutlineItem> for crate::api::syncmark::OutlineItem {
+    fn into_into_dart(self) -> crate::api::syncmark::OutlineItem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SlotBook {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1373,6 +1515,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SlotBook {
             self.document.into_into_dart().into_dart(),
             self.total_pages.into_into_dart().into_dart(),
             self.page_offset.into_into_dart().into_dart(),
+            self.story_first_page.into_into_dart().into_dart(),
+            self.story_last_page.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1380,6 +1524,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SlotBook {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::SlotBook {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::SlotBook> for crate::api::syncmark::SlotBook {
     fn into_into_dart(self) -> crate::api::syncmark::SlotBook {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::StorySetup {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.paper_first.into_into_dart().into_dart(),
+            self.paper_last.into_into_dart().into_dart(),
+            self.ebook_start.into_into_dart().into_dart(),
+            self.ebook_end.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::StorySetup {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::StorySetup> for crate::api::syncmark::StorySetup {
+    fn into_into_dart(self) -> crate::api::syncmark::StorySetup {
         self
     }
 }
@@ -1483,6 +1645,7 @@ impl SseEncode for crate::api::syncmark::CatalogEntry {
         <Vec<String>>::sse_encode(self.authors, serializer);
         <Vec<String>>::sse_encode(self.formats, serializer);
         <Option<String>>::sse_encode(self.document, serializer);
+        <Option<String>>::sse_encode(self.download_url, serializer);
     }
 }
 
@@ -1511,6 +1674,15 @@ impl SseEncode for crate::api::syncmark::DeviceView {
         <String>::sse_encode(self.name, serializer);
         <Option<i64>>::sse_encode(self.last_sync, serializer);
         <Option<crate::api::syncmark::HardwareStatus>>::sse_encode(self.status, serializer);
+    }
+}
+
+impl SseEncode for crate::api::syncmark::EbookOutline {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::syncmark::OutlineItem>>::sse_encode(self.entries, serializer);
+        <u32>::sse_encode(self.suggested_first, serializer);
+        <u32>::sse_encode(self.suggested_last, serializer);
     }
 }
 
@@ -1592,6 +1764,16 @@ impl SseEncode for Vec<crate::api::syncmark::CatalogEntry> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::syncmark::CatalogEntry>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::syncmark::OutlineItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::syncmark::OutlineItem>::sse_encode(item, serializer);
         }
     }
 }
@@ -1686,6 +1868,16 @@ impl SseEncode for Option<crate::api::syncmark::SlotBook> {
     }
 }
 
+impl SseEncode for Option<crate::api::syncmark::StorySetup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::syncmark::StorySetup>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1706,6 +1898,16 @@ impl SseEncode for Option<Vec<u8>> {
     }
 }
 
+impl SseEncode for crate::api::syncmark::OutlineItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.title, serializer);
+        <u8>::sse_encode(self.depth, serializer);
+        <f64>::sse_encode(self.start, serializer);
+        <f64>::sse_encode(self.end, serializer);
+    }
+}
+
 impl SseEncode for crate::api::syncmark::SlotBook {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1713,6 +1915,18 @@ impl SseEncode for crate::api::syncmark::SlotBook {
         <String>::sse_encode(self.document, serializer);
         <u16>::sse_encode(self.total_pages, serializer);
         <i16>::sse_encode(self.page_offset, serializer);
+        <Option<u16>>::sse_encode(self.story_first_page, serializer);
+        <Option<u16>>::sse_encode(self.story_last_page, serializer);
+    }
+}
+
+impl SseEncode for crate::api::syncmark::StorySetup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u16>::sse_encode(self.paper_first, serializer);
+        <u16>::sse_encode(self.paper_last, serializer);
+        <f64>::sse_encode(self.ebook_start, serializer);
+        <f64>::sse_encode(self.ebook_end, serializer);
     }
 }
 

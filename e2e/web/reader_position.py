@@ -1,13 +1,14 @@
 """Does BookOrbit's web reader open at a position SyncMark pushed?
 
-Pushes a percentage-only kosync update (what SyncMark sends) for the test book, then opens the
-book in BookOrbit's web reader with Playwright and reports which chapter is on screen. The test
-EPUB has 30 equal chapters, so 70 % should land around chapter 21.
+Optionally pushes a percentage-only kosync update (what SyncMark sends), then opens the book in
+BookOrbit's web reader with Playwright and reports which chapter is on screen.
 
 Usage (after `e2e/bookorbit.sh up` and `source e2e/.state/env`, inside `nix develop .#e2e`):
-    python3 e2e/web/reader_position.py [PERCENT] [SCREENSHOT_DIR]
+    python3 e2e/web/reader_position.py --push 70 --expect-chapter 22        # 30-chapter test book
+    python3 e2e/web/reader_position.py --book LOPSIDED --expect-chapter 20  # position already pushed
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -18,16 +19,11 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 URL = os.environ["BOOKORBIT_URL"]
-PERCENT = float(sys.argv[1]) if len(sys.argv) > 1 else 70.0
-OUT = sys.argv[2] if len(sys.argv) > 2 else "."
-CHAPTERS = 30
 
 
-def push_progress(fraction: float) -> None:
+def push_progress(document: str, fraction: float) -> None:
     key = hashlib.md5(os.environ["KOSYNC_PASSWORD"].encode()).hexdigest()
-    body = json.dumps(
-        {"document": os.environ["BOOK_HASH"], "percentage": fraction, "device": "SyncMark", "device_id": "syncmark-e2e-web"}
-    ).encode()
+    body = json.dumps({"document": document, "percentage": fraction, "device": "SyncMark", "device_id": "syncmark-e2e-web"}).encode()
     req = urllib.request.Request(
         f"{URL}/api/v1/koreader/syncs/progress",
         data=body,
@@ -43,26 +39,35 @@ def push_progress(fraction: float) -> None:
         print("kosync PUT:", r.status, r.read().decode())
 
 
-def visible_chapters(page) -> list[int]:
-    """Chapter numbers whose text is currently laid out in the reader viewport."""
-    found = set()
+def visible_sections(page) -> list[str]:
+    """Section headings ("Chapter 3", "Notes", ...) of paragraphs laid out in the viewport."""
+    found = []
+    width, height = page.viewport_size["width"], page.viewport_size["height"]
     for frame in page.frames:
         try:
             for el in frame.locator("h1, p").all():
                 box = el.bounding_box()
-                if not box or box["width"] == 0:
+                if not box or box["width"] == 0 or not (0 <= box["x"] < width and 0 <= box["y"] < height):
                     continue
-                m = re.match(r"Chapter (\d+)", el.inner_text())
-                if m and 0 <= box["x"] < page.viewport_size["width"] and 0 <= box["y"] < page.viewport_size["height"]:
-                    found.add(int(m.group(1)))
+                m = re.match(r"([A-Za-z ]+?(?: \d+)?)(?:,|$)", el.inner_text().strip())
+                if m and m.group(1) not in found:
+                    found.append(m.group(1))
         except Exception:
             continue
-    return sorted(found)
+    return found
 
 
 def main() -> int:
-    push_progress(PERCENT / 100)
-    expected = int(PERCENT / 100 * CHAPTERS) + 1
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--book", default="BOOK", help="env prefix of the book (BOOK or LOPSIDED)")
+    ap.add_argument("--push", type=float, help="push this percentage first")
+    ap.add_argument("--expect-chapter", type=int, required=True)
+    ap.add_argument("--out", default=".")
+    args = ap.parse_args()
+    env = lambda k: os.environ[f"{args.book}_{k}"]  # noqa: E731
+
+    if args.push is not None:
+        push_progress(env("HASH"), args.push / 100)
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -73,24 +78,20 @@ def main() -> int:
         page.get_by_role("button", name="Sign in").click()
         page.wait_for_url(lambda u: "/login" not in u, timeout=15000)
 
-        page.goto(f"{URL}/read/1/1", wait_until="networkidle")
+        page.goto(f"{URL}/read/{env('BOOK_ID')}/{env('FILE_ID')}", wait_until="networkidle")
         page.wait_for_timeout(8000)
-        shot = os.path.join(OUT, "reader-position.png")
+        shot = os.path.join(args.out, f"reader-{args.book.lower()}.png")
         page.screenshot(path=shot)
-        chapters = visible_chapters(page)
-        text = page.locator("body").inner_text()
-        pct = re.findall(r"\d+\s?%", text)
+        sections = visible_sections(page)
+        pct = re.findall(r"\d+\s?%", page.locator("body").inner_text())
         browser.close()
 
-    print(f"pushed {PERCENT:.1f}% -> expected chapter ~{expected}; reader shows chapters {chapters}; percentages on screen {pct[:5]}")
-    print("screenshot:", shot)
-    if not chapters:
-        print("FAIL: no chapter text found in the reader")
-        return 1
-    if min(abs(c - expected) for c in chapters) <= 2:
-        print("PASS: the web reader opened at the pushed position")
+    print(f"{args.book}: reader shows {sections}; percentages on screen {pct[:3]}; screenshot {shot}")
+    chapters = [int(s.split()[-1]) for s in sections if re.fullmatch(r"Chapter \d+", s)]
+    if chapters and min(abs(c - args.expect_chapter) for c in chapters) <= 1 and not any(s in ("Notes", "Appendix", "Foreword") for s in sections):
+        print(f"PASS: the web reader opened at chapter {args.expect_chapter}")
         return 0
-    print("FAIL: the web reader did not open at the pushed position")
+    print(f"FAIL: expected chapter {args.expect_chapter}")
     return 1
 
 

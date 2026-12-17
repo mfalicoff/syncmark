@@ -24,7 +24,8 @@ fi
 if [ -n "${REUSE:-}" ] && [ -f e2e/.state/env ]; then
   log "reusing BookOrbit from e2e/.state/env"
 else
-  e2e/bookorbit.sh up
+  # bookorbit.sh needs zip and python3, which the e2e shell provides.
+  nix develop .#e2e -c e2e/bookorbit.sh up
 fi
 # shellcheck disable=SC1091
 . e2e/.state/env
@@ -75,6 +76,7 @@ defines=(
   --dart-define=KOSYNC_USER="$KOSYNC_USER"
   --dart-define=KOSYNC_PASSWORD="$KOSYNC_PASSWORD"
   --dart-define=BOOK_HASH="$BOOK_HASH"
+  --dart-define=BOOK_BOOK_ID="$BOOK_BOOK_ID"
   --dart-define=BOOKORBIT_ADMIN_USER="$BOOKORBIT_ADMIN_USER"
   --dart-define=BOOKORBIT_ADMIN_PASSWORD="$BOOKORBIT_ADMIN_PASSWORD"
 )

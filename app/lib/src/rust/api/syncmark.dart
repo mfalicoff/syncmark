@@ -20,6 +20,17 @@ Future<void> checkConnection({required Connection connection, required String de
     RustLib.instance.api.crateApiSyncmarkCheckConnection(connection: connection, deviceId: deviceId);
 
 /// One page of the BookOrbit library, for the book picker.
+/// Download the ebook and read its chapters, to line a paper edition up with it.
+Future<EbookOutline> fetchOutline({
+  required Connection connection,
+  required String deviceId,
+  required String downloadUrl,
+}) => RustLib.instance.api.crateApiSyncmarkFetchOutline(
+  connection: connection,
+  deviceId: deviceId,
+  downloadUrl: downloadUrl,
+);
+
 Future<CatalogResult> fetchCatalog({required Connection connection, required String deviceId, String? cursor}) =>
     RustLib.instance.api.crateApiSyncmarkFetchCatalog(connection: connection, deviceId: deviceId, cursor: cursor);
 
@@ -29,11 +40,14 @@ Uint8List syncFailedControl() => RustLib.instance.api.crateApiSyncmarkSyncFailed
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>
 abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Put a BookOrbit book in the current slot.
+  /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
+  /// pages map proportionally, shifted by `page_offset`.
   BookmarkView assignBook({
     required String document,
     required String title,
     required int totalPages,
     required int pageOffset,
+    StorySetup? story,
   });
 
   /// A new BLE connection to the bookmark: drop any half-received sync.
@@ -156,10 +170,19 @@ class CatalogEntry {
   /// The document id to sync against; `None` if BookOrbit has no hash for any file yet.
   final String? document;
 
-  const CatalogEntry({required this.title, required this.authors, required this.formats, this.document});
+  /// Where to download that file (for [`fetch_outline`]).
+  final String? downloadUrl;
+
+  const CatalogEntry({
+    required this.title,
+    required this.authors,
+    required this.formats,
+    this.document,
+    this.downloadUrl,
+  });
 
   @override
-  int get hashCode => title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode;
+  int get hashCode => title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode ^ downloadUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -169,7 +192,8 @@ class CatalogEntry {
           title == other.title &&
           authors == other.authors &&
           formats == other.formats &&
-          document == other.document;
+          document == other.document &&
+          downloadUrl == other.downloadUrl;
 }
 
 class CatalogResult {
@@ -242,6 +266,28 @@ class DeviceView {
           name == other.name &&
           lastSync == other.lastSync &&
           status == other.status;
+}
+
+class EbookOutline {
+  final List<OutlineItem> entries;
+
+  /// Best guesses at the first and last story chapters (indexes into `entries`).
+  final int suggestedFirst;
+  final int suggestedLast;
+
+  const EbookOutline({required this.entries, required this.suggestedFirst, required this.suggestedLast});
+
+  @override
+  int get hashCode => entries.hashCode ^ suggestedFirst.hashCode ^ suggestedLast.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EbookOutline &&
+          runtimeType == other.runtimeType &&
+          entries == other.entries &&
+          suggestedFirst == other.suggestedFirst &&
+          suggestedLast == other.suggestedLast;
 }
 
 /// What to do after feeding one BLE notification to [`SyncMarkApp::receive_frame`].
@@ -368,16 +414,56 @@ class HardwareSyncSummary {
           droppedOnDevice == other.droppedOnDevice;
 }
 
+/// A table-of-contents entry of the ebook, placed as a fraction of the book.
+class OutlineItem {
+  final String title;
+  final int depth;
+  final double start;
+  final double end;
+
+  const OutlineItem({required this.title, required this.depth, required this.start, required this.end});
+
+  @override
+  int get hashCode => title.hashCode ^ depth.hashCode ^ start.hashCode ^ end.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OutlineItem &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          depth == other.depth &&
+          start == other.start &&
+          end == other.end;
+}
+
 class SlotBook {
   final String title;
   final String document;
   final int totalPages;
   final int pageOffset;
 
-  const SlotBook({required this.title, required this.document, required this.totalPages, required this.pageOffset});
+  /// Paper pages where the story starts and ends, when the book is lined up with the ebook.
+  final int? storyFirstPage;
+  final int? storyLastPage;
+
+  const SlotBook({
+    required this.title,
+    required this.document,
+    required this.totalPages,
+    required this.pageOffset,
+    this.storyFirstPage,
+    this.storyLastPage,
+  });
 
   @override
-  int get hashCode => title.hashCode ^ document.hashCode ^ totalPages.hashCode ^ pageOffset.hashCode;
+  int get hashCode =>
+      title.hashCode ^
+      document.hashCode ^
+      totalPages.hashCode ^
+      pageOffset.hashCode ^
+      storyFirstPage.hashCode ^
+      storyLastPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -387,7 +473,37 @@ class SlotBook {
           title == other.title &&
           document == other.document &&
           totalPages == other.totalPages &&
-          pageOffset == other.pageOffset;
+          pageOffset == other.pageOffset &&
+          storyFirstPage == other.storyFirstPage &&
+          storyLastPage == other.storyLastPage;
+}
+
+/// Where the story is in the paper copy (pages) and in the ebook (from an [`EbookOutline`]).
+class StorySetup {
+  final int paperFirst;
+  final int paperLast;
+  final double ebookStart;
+  final double ebookEnd;
+
+  const StorySetup({
+    required this.paperFirst,
+    required this.paperLast,
+    required this.ebookStart,
+    required this.ebookEnd,
+  });
+
+  @override
+  int get hashCode => paperFirst.hashCode ^ paperLast.hashCode ^ ebookStart.hashCode ^ ebookEnd.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StorySetup &&
+          runtimeType == other.runtimeType &&
+          paperFirst == other.paperFirst &&
+          paperLast == other.paperLast &&
+          ebookStart == other.ebookStart &&
+          ebookEnd == other.ebookEnd;
 }
 
 class SyncResult {
