@@ -128,12 +128,7 @@ const DK_STORAGE: (Region, Region) = storage_at(FLASH_SIZE - QUEUE_SIZE - MAP_SI
 
 /// nRF52840 DK: the image from 0 (no MBR, no bootloader), the storage at the top of flash
 /// (0xDC000..0x100000). Unchanged since the first DK firmware, so a DK keeps its saved state.
-pub const DK: FlashLayout = FlashLayout {
-    app: Region::new(0, DK_STORAGE.0.start),
-    queue: DK_STORAGE.0,
-    map: DK_STORAGE.1,
-    reserved: &[],
-};
+pub const DK: FlashLayout = FlashLayout { app: Region::new(0, DK_STORAGE.0.start), queue: DK_STORAGE.0, map: DK_STORAGE.1, reserved: &[] };
 
 /// Start of the Adafruit/Seeed UF2 bootloader (also in UICR.NRFFW[0] = 0x10001014).
 pub const EN04_BOOTLOADER_START: u32 = 0xF4000;

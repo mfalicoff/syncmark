@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `hardware_source`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `view_of`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PairedDevice`, `Saved`
+// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inner`, `PairedDevice`, `Saved`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// The KOReader key for a password (its MD5). Store this, not the password.
@@ -16,8 +16,13 @@ String credentialKey({required String password}) =>
     RustLib.instance.api.crateApiSyncmarkCredentialKey(password: password);
 
 /// Check the server URL and login.
-Future<void> checkConnection({required Connection connection, required String deviceId}) =>
-    RustLib.instance.api.crateApiSyncmarkCheckConnection(connection: connection, deviceId: deviceId);
+Future<void> checkConnection({
+  required Connection connection,
+  required String deviceId,
+}) => RustLib.instance.api.crateApiSyncmarkCheckConnection(
+  connection: connection,
+  deviceId: deviceId,
+);
 
 /// One page of the BookOrbit library, for the book picker.
 /// Download the ebook and read its chapters, to line a paper edition up with it.
@@ -31,11 +36,19 @@ Future<EbookOutline> fetchOutline({
   downloadUrl: downloadUrl,
 );
 
-Future<CatalogResult> fetchCatalog({required Connection connection, required String deviceId, String? cursor}) =>
-    RustLib.instance.api.crateApiSyncmarkFetchCatalog(connection: connection, deviceId: deviceId, cursor: cursor);
+Future<CatalogResult> fetchCatalog({
+  required Connection connection,
+  required String deviceId,
+  String? cursor,
+}) => RustLib.instance.api.crateApiSyncmarkFetchCatalog(
+  connection: connection,
+  deviceId: deviceId,
+  cursor: cursor,
+);
 
 /// The SyncFailed control message, for when the app gives up on a sync itself (timeout).
-Uint8List syncFailedControl() => RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
+Uint8List syncFailedControl() =>
+    RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>
 abstract class SyncMarkApp implements RustOpaqueInterface {
@@ -58,14 +71,19 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Stable id for this install; pass it with every [`Connection`] call.
   String deviceId();
 
+  /// End the reading session (the lock-screen controller goes away). Nothing recorded is lost.
+  BookmarkView endSession();
+
   /// Load the state file at `path`, or start fresh if it does not exist.
-  static SyncMarkApp open({required String path}) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
+  static SyncMarkApp open({required String path}) =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
 
   /// Remember the bonded bookmark. `id` is the BLE plugin's identifier (iOS: CoreBluetooth
   /// UUID, Android: MAC address). Pages then come from the hardware.
   BookmarkView pairDevice({required String id, required String name});
 
   /// Press an on-screen bookmark button. Reading time is recorded locally; nothing is sent.
+  /// Up and Down also start or continue the reading session.
   BookmarkView press({required Button button});
 
   /// Feed one `frames` notification. When the sync is complete it is accepted into the
@@ -79,12 +97,17 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Show `slot` (0-3) on the bookmark.
   BookmarkView selectSlot({required int slot});
 
-  /// Set the current page directly, e.g. when starting a book part-way through. The jump is
-  /// not counted as reading.
+  /// Set the current page directly ("Go to page", typed in the app or on the lock screen).
+  /// The jump is not counted as reading time, but the page is queued as progress for the
+  /// slot's book, and it starts or continues the reading session.
   BookmarkView setPage({required int page});
 
   /// Use the on-screen bookmark (`true`) or the paired hardware (`false`) as the page source.
   BookmarkView setUsePhoneAsBookmark({required bool enabled});
+
+  /// Start a reading session ("Start reading"): the lock-screen controller appears, and the
+  /// current page is timed from now (time since the last press is not reading).
+  BookmarkView startSession();
 
   /// Send queued reading time and progress to BookOrbit. Button presses keep working while
   /// this runs; anything not sent stays queued.
@@ -123,6 +146,10 @@ class BookmarkView {
   final bool usePhoneAsBookmark;
   final DeviceView? device;
 
+  /// The reading session shown on the lock screen, while one is running (see
+  /// [`SyncMarkApp::start_session`]).
+  final SessionView? session;
+
   const BookmarkView({
     required this.slot,
     required this.slots,
@@ -136,6 +163,7 @@ class BookmarkView {
     required this.hardwareSource,
     required this.usePhoneAsBookmark,
     this.device,
+    this.session,
   });
 
   @override
@@ -151,7 +179,8 @@ class BookmarkView {
       syncInProgress.hashCode ^
       hardwareSource.hashCode ^
       usePhoneAsBookmark.hashCode ^
-      device.hashCode;
+      device.hashCode ^
+      session.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -169,7 +198,8 @@ class BookmarkView {
           syncInProgress == other.syncInProgress &&
           hardwareSource == other.hardwareSource &&
           usePhoneAsBookmark == other.usePhoneAsBookmark &&
-          device == other.device;
+          device == other.device &&
+          session == other.session;
 }
 
 enum Button { up, down, nextSlot }
@@ -194,7 +224,12 @@ class CatalogEntry {
   });
 
   @override
-  int get hashCode => title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode ^ downloadUrl.hashCode;
+  int get hashCode =>
+      title.hashCode ^
+      authors.hashCode ^
+      formats.hashCode ^
+      document.hashCode ^
+      downloadUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -238,10 +273,19 @@ class Connection {
   /// Shown in BookOrbit's device list, e.g. "iPhone".
   final String deviceModel;
 
-  const Connection({required this.serverUrl, required this.username, required this.key, required this.deviceModel});
+  const Connection({
+    required this.serverUrl,
+    required this.username,
+    required this.key,
+    required this.deviceModel,
+  });
 
   @override
-  int get hashCode => serverUrl.hashCode ^ username.hashCode ^ key.hashCode ^ deviceModel.hashCode;
+  int get hashCode =>
+      serverUrl.hashCode ^
+      username.hashCode ^
+      key.hashCode ^
+      deviceModel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -264,10 +308,16 @@ class DeviceView {
   final PlatformInt64? lastSync;
   final HardwareStatus? status;
 
-  const DeviceView({required this.id, required this.name, this.lastSync, this.status});
+  const DeviceView({
+    required this.id,
+    required this.name,
+    this.lastSync,
+    this.status,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ lastSync.hashCode ^ status.hashCode;
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ lastSync.hashCode ^ status.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -287,10 +337,15 @@ class EbookOutline {
   final int suggestedFirst;
   final int suggestedLast;
 
-  const EbookOutline({required this.entries, required this.suggestedFirst, required this.suggestedLast});
+  const EbookOutline({
+    required this.entries,
+    required this.suggestedFirst,
+    required this.suggestedLast,
+  });
 
   @override
-  int get hashCode => entries.hashCode ^ suggestedFirst.hashCode ^ suggestedLast.hashCode;
+  int get hashCode =>
+      entries.hashCode ^ suggestedFirst.hashCode ^ suggestedLast.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -433,10 +488,16 @@ class OutlineItem {
   final double start;
   final double end;
 
-  const OutlineItem({required this.title, required this.depth, required this.start, required this.end});
+  const OutlineItem({
+    required this.title,
+    required this.depth,
+    required this.start,
+    required this.end,
+  });
 
   @override
-  int get hashCode => title.hashCode ^ depth.hashCode ^ start.hashCode ^ end.hashCode;
+  int get hashCode =>
+      title.hashCode ^ depth.hashCode ^ start.hashCode ^ end.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -447,6 +508,45 @@ class OutlineItem {
           depth == other.depth &&
           start == other.start &&
           end == other.end;
+}
+
+/// A running reading session (on-screen bookmark only). Times are Unix seconds.
+class SessionView {
+  final PlatformInt64 startedAt;
+
+  /// When the current page was turned to: the "time on this page" timer starts here.
+  final PlatformInt64 pageStartedAt;
+
+  /// The last page press.
+  final PlatformInt64 lastActivity;
+
+  /// When the session ends by itself unless a page is pressed (the reading policy's max gap
+  /// after the last press).
+  final PlatformInt64 endsAt;
+
+  const SessionView({
+    required this.startedAt,
+    required this.pageStartedAt,
+    required this.lastActivity,
+    required this.endsAt,
+  });
+
+  @override
+  int get hashCode =>
+      startedAt.hashCode ^
+      pageStartedAt.hashCode ^
+      lastActivity.hashCode ^
+      endsAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionView &&
+          runtimeType == other.runtimeType &&
+          startedAt == other.startedAt &&
+          pageStartedAt == other.pageStartedAt &&
+          lastActivity == other.lastActivity &&
+          endsAt == other.endsAt;
 }
 
 class SlotBook {
@@ -502,10 +602,16 @@ class SlotSummary {
   /// Share of the book read, 0-1, when a book is assigned.
   final double? percentage;
 
-  const SlotSummary({this.title, this.document, required this.page, this.percentage});
+  const SlotSummary({
+    this.title,
+    this.document,
+    required this.page,
+    this.percentage,
+  });
 
   @override
-  int get hashCode => title.hashCode ^ document.hashCode ^ page.hashCode ^ percentage.hashCode;
+  int get hashCode =>
+      title.hashCode ^ document.hashCode ^ page.hashCode ^ percentage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -533,7 +639,11 @@ class StorySetup {
   });
 
   @override
-  int get hashCode => paperFirst.hashCode ^ paperLast.hashCode ^ ebookStart.hashCode ^ ebookEnd.hashCode;
+  int get hashCode =>
+      paperFirst.hashCode ^
+      paperLast.hashCode ^
+      ebookStart.hashCode ^
+      ebookEnd.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -567,7 +677,11 @@ class SyncResult {
 
   @override
   int get hashCode =>
-      statsSent.hashCode ^ progressSent.hashCode ^ unmatched.hashCode ^ error.hashCode ^ retryable.hashCode;
+      statsSent.hashCode ^
+      progressSent.hashCode ^
+      unmatched.hashCode ^
+      error.hashCode ^
+      retryable.hashCode;
 
   @override
   bool operator ==(Object other) =>

@@ -56,4 +56,6 @@ during a sync, so an idle slot never overwrites progress made in the ebook.
 
 ## App
 
-`app/` is the Flutter app for iOS and Android; see [app/README.md](app/README.md).
+`app/` is the Flutter app for iOS and Android; see [app/README.md](app/README.md). While you read
+with the phone as bookmark, the session is on the lock screen (iOS Live Activity, Android live
+notification) with the page, a timer and page buttons.
