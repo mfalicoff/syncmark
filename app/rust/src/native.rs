@@ -224,7 +224,7 @@ mod tests {
         let path = dir.path().join("syncmark.json");
         // "Dart" holds the app open, as the running Flutter app does.
         let dart = SyncMarkApp::open_at(path.to_string_lossy().into_owned(), T0).unwrap();
-        dart.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
+        dart.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
         // Native spells the path differently; it must still find the same instance.
         let native_path = CString::new(dir.path().join(".").join("syncmark.json").to_string_lossy().into_owned()).unwrap();
 
@@ -268,7 +268,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.json").to_string_lossy().into_owned();
         let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
-        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None).unwrap();
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None).unwrap();
         run(&path, Action::Start, T0 + 10);
         run(&path, Action::Turn { forward: true }, T0 + 70);
         run(&path, Action::Turn { forward: true }, T0 + 115);

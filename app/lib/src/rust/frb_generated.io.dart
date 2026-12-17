@@ -50,10 +50,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  BookSettings dco_decode_book_settings(dynamic raw);
+
+  @protected
   BookmarkView dco_decode_bookmark_view(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  BookSettings dco_decode_box_autoadd_book_settings(dynamic raw);
 
   @protected
   Connection dco_decode_box_autoadd_connection(dynamic raw);
@@ -95,6 +101,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CatalogResult dco_decode_catalog_result(dynamic raw);
 
   @protected
+  Checkpoint dco_decode_checkpoint(dynamic raw);
+
+  @protected
   Connection dco_decode_connection(dynamic raw);
 
   @protected
@@ -131,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CatalogEntry> dco_decode_list_catalog_entry(dynamic raw);
 
   @protected
+  List<Checkpoint> dco_decode_list_checkpoint(dynamic raw);
+
+  @protected
   List<OutlineItem> dco_decode_list_outline_item(dynamic raw);
 
   @protected
@@ -147,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  BookSettings? dco_decode_opt_box_autoadd_book_settings(dynamic raw);
 
   @protected
   DeviceView? dco_decode_opt_box_autoadd_device_view(dynamic raw);
@@ -238,10 +253,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  BookSettings sse_decode_book_settings(SseDeserializer deserializer);
+
+  @protected
   BookmarkView sse_decode_bookmark_view(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  BookSettings sse_decode_box_autoadd_book_settings(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Connection sse_decode_box_autoadd_connection(SseDeserializer deserializer);
@@ -287,6 +310,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CatalogResult sse_decode_catalog_result(SseDeserializer deserializer);
 
   @protected
+  Checkpoint sse_decode_checkpoint(SseDeserializer deserializer);
+
+  @protected
   Connection sse_decode_connection(SseDeserializer deserializer);
 
   @protected
@@ -327,6 +353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Checkpoint> sse_decode_list_checkpoint(SseDeserializer deserializer);
+
+  @protected
   List<OutlineItem> sse_decode_list_outline_item(SseDeserializer deserializer);
 
   @protected
@@ -343,6 +372,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  BookSettings? sse_decode_opt_box_autoadd_book_settings(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DeviceView? sse_decode_opt_box_autoadd_device_view(
@@ -448,10 +482,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_book_settings(BookSettings self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bookmark_view(BookmarkView self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_book_settings(
+    BookSettings self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_connection(
@@ -517,6 +560,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_catalog_result(CatalogResult self, SseSerializer serializer);
 
   @protected
+  void sse_encode_checkpoint(Checkpoint self, SseSerializer serializer);
+
+  @protected
   void sse_encode_connection(Connection self, SseSerializer serializer);
 
   @protected
@@ -562,6 +608,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_checkpoint(
+    List<Checkpoint> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_outline_item(
     List<OutlineItem> self,
     SseSerializer serializer,
@@ -590,6 +642,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_book_settings(
+    BookSettings? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_device_view(

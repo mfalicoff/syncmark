@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `control_bytes`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
+// These functions are ignored because they are not marked as `pub`: `book_with`, `change_book`, `client`, `control_bytes`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inner`, `PairedDevice`, `Saved`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The KOReader key for a password (its MD5). Store this, not the password.
 String credentialKey({required String password}) =>
@@ -46,25 +46,51 @@ Future<CatalogResult> fetchCatalog({
   cursor: cursor,
 );
 
+/// Where `page` would land in the ebook (0-1) with these settings, without saving anything:
+/// checks settings being edited (the error says what is wrong) and shows where a page goes.
+double previewPercentage({
+  required int totalPages,
+  required int pageOffset,
+  StorySetup? story,
+  required List<Checkpoint> checkpoints,
+  required int page,
+}) => RustLib.instance.api.crateApiSyncmarkPreviewPercentage(
+  totalPages: totalPages,
+  pageOffset: pageOffset,
+  story: story,
+  checkpoints: checkpoints,
+  page: page,
+);
+
 /// The SyncFailed control message, for when the app gives up on a sync itself (timeout).
 Uint8List syncFailedControl() =>
     RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>
 abstract class SyncMarkApp implements RustOpaqueInterface {
+  /// Add a checkpoint to the current slot's book: paper page `paper_page` starts at `ebook`
+  /// (0-1), e.g. the `start` of a chapter from [`fetch_outline`]. Saved like
+  /// [`Self::update_book_settings`].
+  BookmarkView addCheckpoint({required int paperPage, required double ebook});
+
   /// Put a BookOrbit book in the current slot.
   /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
-  /// pages map proportionally, shifted by `page_offset`.
+  /// pages map proportionally, shifted by `page_offset`. `download_url` (the catalog's) is
+  /// kept so the ebook's chapters can be read again for "Adjust sync".
   BookmarkView assignBook({
     required String document,
     required String title,
     required int totalPages,
     required int pageOffset,
     StorySetup? story,
+    String? downloadUrl,
   });
 
   /// A new BLE connection to the bookmark: drop any half-received sync.
   void beginHardwareSync();
+
+  /// The current slot's book and how its pages map onto the ebook, if it has a book.
+  BookSettings? bookSettings();
 
   BookmarkView clearSlot();
 
@@ -94,6 +120,9 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Where BookOrbit has the current slot's book (ebook/audiobook), as a print page.
   Future<int?> remotePage({required Connection connection});
 
+  /// Remove the checkpoint on `paper_page` from the current slot's book.
+  BookmarkView removeCheckpoint({required int paperPage});
+
   /// Show `slot` (0-3) on the bookmark.
   BookmarkView selectSlot({required int slot});
 
@@ -117,7 +146,68 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// bookmark becomes the page source again.
   BookmarkView unpairDevice();
 
+  /// "Adjust sync": replace how the current slot's book maps onto the ebook. Unlike
+  /// [`Self::assign_book`] the page, reading history and anything queued are kept, and the
+  /// current page is queued as progress under the new mapping, so the next sync corrects
+  /// BookOrbit's position. `download_url`, when given, replaces the one kept for the book.
+  BookmarkView updateBookSettings({
+    required int totalPages,
+    required int pageOffset,
+    StorySetup? story,
+    required List<Checkpoint> checkpoints,
+    String? downloadUrl,
+  });
+
   BookmarkView view();
+}
+
+/// How the current slot's book maps paper pages onto the ebook, for "Adjust sync".
+class BookSettings {
+  final String document;
+  final String title;
+  final int totalPages;
+  final int pageOffset;
+  final StorySetup? story;
+
+  /// By paper page.
+  final List<Checkpoint> checkpoints;
+
+  /// Where to download the ebook for [`fetch_outline`]; `None` for books added before it was
+  /// kept (pick the book again, or adjust without chapter names).
+  final String? downloadUrl;
+
+  const BookSettings({
+    required this.document,
+    required this.title,
+    required this.totalPages,
+    required this.pageOffset,
+    this.story,
+    required this.checkpoints,
+    this.downloadUrl,
+  });
+
+  @override
+  int get hashCode =>
+      document.hashCode ^
+      title.hashCode ^
+      totalPages.hashCode ^
+      pageOffset.hashCode ^
+      story.hashCode ^
+      checkpoints.hashCode ^
+      downloadUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BookSettings &&
+          runtimeType == other.runtimeType &&
+          document == other.document &&
+          title == other.title &&
+          totalPages == other.totalPages &&
+          pageOffset == other.pageOffset &&
+          story == other.story &&
+          checkpoints == other.checkpoints &&
+          downloadUrl == other.downloadUrl;
 }
 
 class BookmarkView {
@@ -259,6 +349,26 @@ class CatalogResult {
           runtimeType == other.runtimeType &&
           items == other.items &&
           nextCursor == other.nextCursor;
+}
+
+/// A checkpoint: the start of paper page `paper_page` is at `ebook` (0-1) in the ebook, e.g.
+/// the start of a chapter from [`fetch_outline`].
+class Checkpoint {
+  final int paperPage;
+  final double ebook;
+
+  const Checkpoint({required this.paperPage, required this.ebook});
+
+  @override
+  int get hashCode => paperPage.hashCode ^ ebook.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Checkpoint &&
+          runtimeType == other.runtimeType &&
+          paperPage == other.paperPage &&
+          ebook == other.ebook;
 }
 
 /// How to reach BookOrbit with the KOReader sync login.
@@ -559,6 +669,9 @@ class SlotBook {
   final int? storyFirstPage;
   final int? storyLastPage;
 
+  /// Checkpoints pinning paper pages to places in the ebook (see [`BookSettings`]).
+  final int checkpoints;
+
   const SlotBook({
     required this.title,
     required this.document,
@@ -566,6 +679,7 @@ class SlotBook {
     required this.pageOffset,
     this.storyFirstPage,
     this.storyLastPage,
+    required this.checkpoints,
   });
 
   @override
@@ -575,7 +689,8 @@ class SlotBook {
       totalPages.hashCode ^
       pageOffset.hashCode ^
       storyFirstPage.hashCode ^
-      storyLastPage.hashCode;
+      storyLastPage.hashCode ^
+      checkpoints.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -587,7 +702,8 @@ class SlotBook {
           totalPages == other.totalPages &&
           pageOffset == other.pageOffset &&
           storyFirstPage == other.storyFirstPage &&
-          storyLastPage == other.storyLastPage;
+          storyLastPage == other.storyLastPage &&
+          checkpoints == other.checkpoints;
 }
 
 /// One of the bookmark's slots, for the slot picker.
