@@ -1,0 +1,14 @@
+[target.riscv32imc-unknown-none-elf]
+# `cargo run --release` flashes app0 with the X4 partition table and opens the serial monitor.
+# Read firmware-esp/README.md FIRST: back up the stock flash before the first flash.
+runner = "espflash flash --chip esp32c3 --flash-mode dio --flash-size 16mb --partition-table partitions-x4.csv --erase-parts otadata --monitor"
+rustflags = [
+  # Backtraces from esp-backtrace.
+  "-C", "force-frame-pointers",
+]
+
+[build]
+target = "riscv32imc-unknown-none-elf" # ESP32-C3
+
+[env]
+ESP_LOG = "info"

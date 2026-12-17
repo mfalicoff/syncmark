@@ -1,5 +1,6 @@
 /target
 /firmware/target
+/firmware-esp/target
 /result
 .direnv/
 .claude/

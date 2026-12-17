@@ -20,6 +20,8 @@
             curl
             # Flashing the nRF52840 DK (`cargo run --release` in firmware/).
             probe-rs-tools
+            # Backing up and flashing the Xteink X4 (ESP32-C3) over USB: firmware-esp/README.md.
+            espflash
           ]
           # On macOS use Xcode plus the Flutter SDK matching `app/.flutter-version`; nixpkgs'
           # Flutter cannot drive Xcode builds.
