@@ -100,6 +100,10 @@ def main():
     if not (reset & 1 and args.start <= reset < args.end):
         sys.exit(f"refusing: reset vector {reset:#x} is not a Thumb address inside the image")
 
+    # The Adafruit bootloader reads this word to decide whether the app wants single-tap DFU.
+    if word(args.start + 0x200) == 0x87EEB07C:
+        print("note: the word at image start + 0x200 is the bootloader's single-tap-DFU magic", file=sys.stderr)
+
     chunks = sorted({a - a % PAYLOAD for a in image})
     blocks = []
     for n, base in enumerate(chunks):
