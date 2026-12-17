@@ -54,7 +54,7 @@ fn admin_sessions() -> serde_json::Value {
             .unwrap()
             .to_owned()
     });
-    ureq::get(&format!("{base}/api/v1/books/1/sessions"))
+    ureq::get(&format!("{base}/api/v1/books/{}/sessions", env("BOOK_BOOK_ID")))
         .set("authorization", &format!("Bearer {token}"))
         .call()
         .unwrap()
@@ -208,4 +208,37 @@ fn renode_firmware_sync_reaches_bookorbit() {
     let logged: i64 = sync.events.iter().map(|e| i64::from(e.duration_s)).sum();
     assert!((255..=265).contains(&logged), "about 13 pages at 20 s of virtual time, got {logged}");
     assert_eq!(total_reading_seconds() - before, logged, "BookOrbit recorded exactly what the firmware logged");
+}
+
+/// A paper edition whose story is pages 11-250 of 320, against an ebook with a long foreword
+/// and long notes and appendix. The last page of the story must land in the ebook's last
+/// chapter, not in its notes. `e2e/web/reader_position.py --book LOPSIDED --expect-chapter 20`
+/// then checks BookOrbit's web reader opens there.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up)"]
+fn story_mapping_puts_the_end_of_the_story_in_the_last_chapter() {
+    use syncmark_companion::epub::outline;
+    use syncmark_companion::{ProgressUpdate, StoryMapping};
+
+    let c = client("syncmark-e2e-story");
+    let epub = c.download(&env("LOPSIDED_DOWNLOAD")).unwrap();
+    let outline = outline(&epub).unwrap();
+    let (first, last) = (&outline.entries[outline.suggested_first], &outline.entries[outline.suggested_last]);
+    assert_eq!((first.title.as_str(), last.title.as_str()), ("Chapter 1", "Chapter 20"), "{outline:?}");
+    let notes = outline.entries.iter().find(|e| e.title == "Notes").unwrap();
+
+    let paper = Book::new(&env("LOPSIDED_HASH"), "SyncMark Lopsided Edition", 320).unwrap();
+    let mapped =
+        paper.clone().with_story(StoryMapping { paper_first: 11, paper_last: 250, ebook_start: first.start, ebook_end: last.end }).unwrap();
+
+    // Page 250 is the last page of the story.
+    let plain = paper.percentage(250);
+    let story = mapped.percentage(250);
+    assert!((notes.start..notes.end).contains(&plain), "without mapping it lands in the notes: {plain}");
+    assert!((last.start..last.end).contains(&story), "with mapping it lands in the last chapter: {story}");
+    assert_eq!(mapped.percentage(11), first.start, "chapter 1 starts on page 11");
+
+    let mut c = c;
+    c.push_progress(&ProgressUpdate { document: env("LOPSIDED_HASH"), percentage: story, page: 250 }).unwrap();
+    assert_eq!(mapped.page_at(c.pull_progress(&env("LOPSIDED_HASH")).unwrap().unwrap().percentage), 250);
 }

@@ -6,7 +6,8 @@
 #   e2e/bookorbit.sh up     # start + set up; writes e2e/.state/env
 #   e2e/bookorbit.sh down   # remove containers, network and state
 #
-# Then: source e2e/.state/env and run the tests (see e2e/README.md).
+# Then: source e2e/.state/env and run the tests (see e2e/README.md). Run it inside
+# `nix develop .#e2e` (it needs zip and python3).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,6 +53,7 @@ up() {
   down
   mkdir -p "$state/books"
   "$here/make_epub.sh" "$state/books/syncmark-test.epub"
+  "$here/make_epub.sh" "$state/books/syncmark-lopsided.epub" lopsided
 
   "$engine" network create "$net" >/dev/null
   log "starting postgres"
@@ -88,26 +90,39 @@ up() {
   json POST /koreader/credentials "{\"username\":\"$kosync_user\",\"password\":\"$kosync_pass\"}" "${auth[@]}" >/dev/null
   key=$(printf %s "$kosync_pass" | md5sum | cut -d' ' -f1)
 
-  log "waiting for the scan to pick up the test book"
-  hash_of_book() {
+  log "waiting for the scan to pick up both test books"
+  manifest() {
     curl -sf "$api/koreader/plugin/catalog/manifest?size=50" -H 'accept: application/vnd.koreader.v1+json' \
-      -H "x-auth-user: $kosync_user" -H "x-auth-key: $key" |
-      grep -o '"fileHash":"[0-9a-f]\{32\}"' | head -1 | cut -d'"' -f4
+      -H "x-auth-user: $kosync_user" -H "x-auth-key: $key"
   }
-  has_book() { [ -n "$(hash_of_book)" ]; }
-  wait_for "test book in catalog" 120 has_book
-  book_hash=$(hash_of_book)
+  # Prints shell exports for the book titled $1 under the variable prefix $2 (needs python3).
+  book_env() {
+    manifest | python3 -c '
+import json, sys
+title, prefix = sys.argv[1], sys.argv[2]
+for book in json.load(sys.stdin)["items"]:
+    if book["title"] == title:
+        f = next(f for f in book["files"] if f["format"] == "epub" and f.get("fileHash"))
+        values = {"HASH": f["fileHash"], "BOOK_ID": book["id"], "FILE_ID": f["id"], "DOWNLOAD": f["downloadUrl"]}
+        for key, value in values.items():
+            print(f"export {prefix}_{key}={value}")
+        sys.exit(0)
+sys.exit(1)' "$1" "$2"
+  }
+  has_books() { book_env "SyncMark Test Book" BOOK >/dev/null && book_env "SyncMark Lopsided Edition" LOPSIDED >/dev/null; }
+  wait_for "test books in catalog" 120 has_books
 
-  cat > "$state/env" <<ENV
-export BOOKORBIT_URL=$url
-export BOOKORBIT_ADMIN_USER=$admin_user
-export BOOKORBIT_ADMIN_PASSWORD=$admin_pass
-export KOSYNC_USER=$kosync_user
-export KOSYNC_PASSWORD=$kosync_pass
-export BOOK_HASH=$book_hash
-export BOOK_FILE=$state/books/syncmark-test.epub
-ENV
-  log "ready: $url (admin $admin_user / $admin_pass), book hash $book_hash"
+  {
+    echo "export BOOKORBIT_URL=$url"
+    echo "export BOOKORBIT_ADMIN_USER=$admin_user"
+    echo "export BOOKORBIT_ADMIN_PASSWORD=$admin_pass"
+    echo "export KOSYNC_USER=$kosync_user"
+    echo "export KOSYNC_PASSWORD=$kosync_pass"
+    echo "export BOOK_FILE=$state/books/syncmark-test.epub"
+    book_env "SyncMark Test Book" BOOK
+    book_env "SyncMark Lopsided Edition" LOPSIDED
+  } > "$state/env"
+  log "ready: $url (admin $admin_user / $admin_pass)"
   log "source $state/env"
 }
 

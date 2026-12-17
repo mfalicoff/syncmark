@@ -71,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SlotBook dco_decode_box_autoadd_slot_book(dynamic raw);
 
   @protected
+  StorySetup dco_decode_box_autoadd_story_setup(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -87,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DeviceView dco_decode_device_view(dynamic raw);
+
+  @protected
+  EbookOutline dco_decode_ebook_outline(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -114,6 +120,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CatalogEntry> dco_decode_list_catalog_entry(dynamic raw);
+
+  @protected
+  List<OutlineItem> dco_decode_list_outline_item(dynamic raw);
 
   @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
@@ -146,13 +155,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SlotBook? dco_decode_opt_box_autoadd_slot_book(dynamic raw);
 
   @protected
+  StorySetup? dco_decode_opt_box_autoadd_story_setup(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  OutlineItem dco_decode_outline_item(dynamic raw);
+
+  @protected
   SlotBook dco_decode_slot_book(dynamic raw);
+
+  @protected
+  StorySetup dco_decode_story_setup(dynamic raw);
 
   @protected
   SyncResult dco_decode_sync_result(dynamic raw);
@@ -221,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SlotBook sse_decode_box_autoadd_slot_book(SseDeserializer deserializer);
 
   @protected
+  StorySetup sse_decode_box_autoadd_story_setup(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -237,6 +258,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DeviceView sse_decode_device_view(SseDeserializer deserializer);
+
+  @protected
+  EbookOutline sse_decode_ebook_outline(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -264,6 +288,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CatalogEntry> sse_decode_list_catalog_entry(SseDeserializer deserializer);
+
+  @protected
+  List<OutlineItem> sse_decode_list_outline_item(SseDeserializer deserializer);
 
   @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
@@ -296,13 +323,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SlotBook? sse_decode_opt_box_autoadd_slot_book(SseDeserializer deserializer);
 
   @protected
+  StorySetup? sse_decode_opt_box_autoadd_story_setup(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  OutlineItem sse_decode_outline_item(SseDeserializer deserializer);
+
+  @protected
   SlotBook sse_decode_slot_book(SseDeserializer deserializer);
+
+  @protected
+  StorySetup sse_decode_story_setup(SseDeserializer deserializer);
 
   @protected
   SyncResult sse_decode_sync_result(SseDeserializer deserializer);
@@ -374,6 +410,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_slot_book(SlotBook self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_story_setup(StorySetup self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
 
   @protected
@@ -390,6 +429,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_device_view(DeviceView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ebook_outline(EbookOutline self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -417,6 +459,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_catalog_entry(List<CatalogEntry> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_outline_item(List<OutlineItem> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_16_strict(Uint16List self, SseSerializer serializer);
@@ -449,13 +494,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_slot_book(SlotBook? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_story_setup(StorySetup? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_prim_u_8_strict(Uint8List? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_outline_item(OutlineItem self, SseSerializer serializer);
+
+  @protected
   void sse_encode_slot_book(SlotBook self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_story_setup(StorySetup self, SseSerializer serializer);
 
   @protected
   void sse_encode_sync_result(SyncResult self, SseSerializer serializer);

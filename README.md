@@ -44,6 +44,12 @@ All calls use the KOReader sync login from BookOrbit (Settings > KOReader), unde
 
 Books are identified by the kosync document hash (KOReader's partial MD5 of the file).
 
+Editions differ, so a book can be lined up by its story: the paper pages where the first chapter
+starts and the last chapter ends are mapped onto the same chapters in the ebook, read from the
+EPUB's table of contents (`crates/syncmark-companion/src/epub.rs`). Front and back matter map onto
+their counterparts, so extra forewords, notes or appendices in either edition don't skew the
+position. Without it, pages map proportionally.
+
 Reading time counts paper reading only: the gap between page turns, dropping gaps under 3 s
 (flicking) and capping gaps at 10 min (bookmark left open). Progress is pushed only for slots read
 during a sync, so an idle slot never overwrites progress made in the ebook.

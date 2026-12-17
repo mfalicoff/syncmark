@@ -12,6 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 ureq = { version = "2", features = ["json"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+quick-xml = "0.42.0"
 
 [dev-dependencies]
 mockito = "1"

@@ -9,6 +9,7 @@
 //! The plugin routes are BookOrbit's private interface to its own KOReader plugin and may change
 //! between releases. Pin the BookOrbit version and keep the integration test running.
 
+use std::io::Read as _;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -127,6 +128,7 @@ pub struct DeviceInfo {
 }
 
 pub struct BookOrbitClient {
+    server: String,
     root: String,
     credentials: Credentials,
     device: DeviceInfo,
@@ -136,9 +138,10 @@ pub struct BookOrbitClient {
 impl BookOrbitClient {
     /// `server_url` is the BookOrbit base URL, e.g. `https://books.example.com`.
     pub fn new(server_url: &str, credentials: Credentials, device: DeviceInfo) -> Self {
-        let root = format!("{}/api/v1/koreader", server_url.trim_end_matches('/'));
+        let server = server_url.trim_end_matches('/').to_owned();
+        let root = format!("{server}/api/v1/koreader");
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).build();
-        Self { root, credentials, device, agent }
+        Self { server, root, credentials, device, agent }
     }
 
     /// Check the credentials (BookOrbit also checks the `koreader_sync` permission here).
@@ -181,6 +184,24 @@ impl BookOrbitClient {
         let response = self.call(request.call())?;
         response.into_json().map_err(|e| SyncError::Decode(e.to_string()))
     }
+
+    /// Download a catalog file (its `download_url`, a server path) with the KOReader login.
+    pub fn download(&self, download_url: &str) -> Result<Vec<u8>, SyncError> {
+        const LIMIT: u64 = 300 * 1024 * 1024;
+        if !download_url.starts_with("/api/v1/koreader/") {
+            return Err(SyncError::Decode(format!("unexpected download path {download_url}")));
+        }
+        let request = self
+            .agent
+            .get(&format!("{}{download_url}", self.server))
+            .timeout(Duration::from_secs(120))
+            .set("x-auth-user", &self.credentials.username)
+            .set("x-auth-key", &self.credentials.key);
+        let response = self.call(request.call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::take(response.into_reader(), LIMIT).read_to_end(&mut bytes).map_err(|e| SyncError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -208,14 +229,22 @@ pub struct CatalogFile {
     /// The KOReader document hash; `None` for derived downloads.
     #[serde(default)]
     pub file_hash: Option<String>,
+    /// Server path to download the file with the KOReader login.
+    #[serde(default)]
+    pub download_url: Option<String>,
 }
 
 impl CatalogBook {
     /// The document id to sync progress against: the EPUB when there is one, else the first
     /// hashed file.
     pub fn document(&self) -> Option<&str> {
+        self.document_file().and_then(|f| f.file_hash.as_deref())
+    }
+
+    /// The file [`Self::document`] refers to.
+    pub fn document_file(&self) -> Option<&CatalogFile> {
         let hashed = || self.files.iter().filter(|f| f.file_hash.is_some());
-        hashed().find(|f| f.format.eq_ignore_ascii_case("epub")).or_else(|| hashed().next()).and_then(|f| f.file_hash.as_deref())
+        hashed().find(|f| f.format.eq_ignore_ascii_case("epub")).or_else(|| hashed().next())
     }
 }
 
