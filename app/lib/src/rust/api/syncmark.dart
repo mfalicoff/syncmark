@@ -117,8 +117,8 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// Up and Down also start or continue the reading session.
   BookmarkView press({required Button button});
 
-  /// Drop cached covers of books not in `library` (BookOrbit book ids) nor in a slot.
-  void pruneCovers({required Int64List library_});
+  /// Drop cached covers of books not in `library_ids` (BookOrbit book ids) nor in a slot.
+  void pruneCovers({required Int64List libraryIds});
 
   /// Feed one `frames` notification. When the sync is complete it is accepted into the
   /// companion and the state file is saved *before* the Ack is returned, so acknowledged

@@ -136,7 +136,7 @@ abstract class RustLibApi extends BaseApi {
 
   void crateApiSyncmarkSyncMarkAppPruneCovers({
     required SyncMarkApp that,
-    required Int64List library_,
+    required Int64List libraryIds,
   });
 
   FrameOutcome crateApiSyncmarkSyncMarkAppReceiveFrame({
@@ -628,7 +628,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   void crateApiSyncmarkSyncMarkAppPruneCovers({
     required SyncMarkApp that,
-    required Int64List library_,
+    required Int64List libraryIds,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -638,7 +638,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_list_prim_i_64_strict(library_, serializer);
+          sse_encode_list_prim_i_64_strict(libraryIds, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
@@ -646,7 +646,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiSyncmarkSyncMarkAppPruneCoversConstMeta,
-        argValues: [that, library_],
+        argValues: [that, libraryIds],
         apiImpl: this,
       ),
     );
@@ -655,7 +655,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSyncmarkSyncMarkAppPruneCoversConstMeta =>
       const TaskConstMeta(
         debugName: "SyncMarkApp_prune_covers",
-        argNames: ["that", "library_"],
+        argNames: ["that", "libraryIds"],
       );
 
   @override
@@ -3318,9 +3318,12 @@ class SyncMarkAppImpl extends RustOpaque implements SyncMarkApp {
   BookmarkView press({required Button button}) => RustLib.instance.api
       .crateApiSyncmarkSyncMarkAppPress(that: this, button: button);
 
-  /// Drop cached covers of books not in `library` (BookOrbit book ids) nor in a slot.
-  void pruneCovers({required Int64List library_}) => RustLib.instance.api
-      .crateApiSyncmarkSyncMarkAppPruneCovers(that: this, library_: library_);
+  /// Drop cached covers of books not in `library_ids` (BookOrbit book ids) nor in a slot.
+  void pruneCovers({required Int64List libraryIds}) =>
+      RustLib.instance.api.crateApiSyncmarkSyncMarkAppPruneCovers(
+        that: this,
+        libraryIds: libraryIds,
+      );
 
   /// Feed one `frames` notification. When the sync is complete it is accepted into the
   /// companion and the state file is saved *before* the Ack is returned, so acknowledged

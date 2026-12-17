@@ -51,6 +51,7 @@ Future<Future<BookmarkView?> Function()> pumpSetup(
               builder: (_) => BookSetupScreen(
                 app: app,
                 entry: const CatalogEntry(
+                  id: 7,
                   title: 'Dune',
                   authors: [],
                   formats: ['epub'],

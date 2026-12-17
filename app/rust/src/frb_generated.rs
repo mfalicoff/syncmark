@@ -461,7 +461,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_that =
                 <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
-            let api_library = <Vec<i64>>::sse_decode(&mut deserializer);
+            let api_library_ids = <Vec<i64>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
                 let mut api_that_guard = None;
@@ -475,7 +475,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = crate::api::syncmark::SyncMarkApp::prune_covers(&*api_that_guard, api_library)?;
+                let output_ok = crate::api::syncmark::SyncMarkApp::prune_covers(&*api_that_guard, api_library_ids)?;
                 std::result::Result::Ok(output_ok)
             })())
         },

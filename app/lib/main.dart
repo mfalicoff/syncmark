@@ -3,6 +3,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'account.dart';
 import 'ble/bookmark_link.dart';
+import 'covers.dart';
 import 'live/live_reading.dart';
 import 'screens/bookmark_screen.dart';
 import 'screens/setup_screen.dart';
@@ -50,6 +51,7 @@ class SyncMarkRoot extends StatefulWidget {
     this.account,
     this.link = const NoBookmarkLink(),
     this.live,
+    this.covers,
   });
 
   final SyncMarkApp app;
@@ -61,6 +63,9 @@ class SyncMarkRoot extends StatefulWidget {
 
   /// The lock-screen reading controller (none in tests unless given).
   final LiveReadingController? live;
+
+  /// Book covers (a fake in tests); fetched from BookOrbit when null.
+  final CoverLoader? covers;
 
   @override
   State<SyncMarkRoot> createState() => _SyncMarkRootState();
@@ -83,6 +88,7 @@ class _SyncMarkRootState extends State<SyncMarkRoot> {
               account: account,
               link: widget.link,
               live: widget.live,
+              covers: widget.covers,
               onSignOut: () async {
                 await widget.store.clear();
                 setState(() => _account = null);

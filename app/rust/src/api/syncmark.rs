@@ -670,10 +670,10 @@ impl SyncMarkApp {
         Ok(path.map(|p| p.to_string_lossy().into_owned()))
     }
 
-    /// Drop cached covers of books not in `library` (BookOrbit book ids) nor in a slot.
+    /// Drop cached covers of books not in `library_ids` (BookOrbit book ids) nor in a slot.
     #[frb(sync)]
-    pub fn prune_covers(&self, library: Vec<i64>) -> Result<()> {
-        let mut keep = library;
+    pub fn prune_covers(&self, library_ids: Vec<i64>) -> Result<()> {
+        let mut keep = library_ids;
         {
             let s = self.lock();
             keep.extend((0..SLOTS as u8).filter_map(|i| s.companion.book(i).and_then(|b| b.book_id)));
