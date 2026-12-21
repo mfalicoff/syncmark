@@ -32,7 +32,7 @@ pub const POWER_OFF_HOLD_MS: u64 = 2000;
 pub async fn task(analog: &'static SharedAnalog, mut power_button: Input<'static>) {
     let mut decoder = ButtonDecoder::new();
     let mut debouncer = Debouncer::new();
-    let mut held = [false; 3];
+    let mut held = [false; 4];
     let mut power_since: Option<Instant> = None;
     // A power button still held from the boot that it caused must be let go first.
     let mut power_armed = power_button.is_high();

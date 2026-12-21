@@ -7,7 +7,8 @@
 //! - `frames` (notify): Status then Events frames of `syncmark_core::protocol`, one per
 //!   notification;
 //! - `control` (write with response): one `protocol::Control` message (Ack / SyncFailed), and
-//!   before it a `protocol::Title` per slot (the book names the bookmark shows).
+//!   before it, per slot, a `protocol::Title` (the book name the bookmark shows) and a
+//!   `protocol::RemotePage` (where the ebook is: "ebook ahead" / "in sync").
 //!
 //! Both require an authenticated (passkey-paired) encrypted link at the ATT level, and on top
 //! of that `syncmark_core::pairing::LinkGuard` only lets the *bonded* phone sync: frames are
@@ -31,7 +32,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use static_cell::StaticCell;
 use syncmark_core::pairing::{LinkEvent, LinkGuard, Mode, Verdict};
 use syncmark_core::persist::BondRecord;
-use syncmark_core::protocol::{self, Control, MAX_FRAME, Title};
+use syncmark_core::protocol::{self, Control, MAX_FRAME, RemotePage, Title};
 use syncmark_display::{Link, Pairing};
 use trouble_host::prelude::*;
 use trouble_host::{BondInformation, Identity, IdentityResolvingKey, LongTermKey};
@@ -297,6 +298,7 @@ impl Outcome {
 enum Written {
     Control(Control),
     Title(Title),
+    RemotePage(RemotePage),
 }
 
 /// One connection: security, then (once authorized and subscribed) a sync.
@@ -374,9 +376,10 @@ async fn session(
                     }
                     let control = match &event {
                         GattEvent::Write(write) if write.handle() == server.syncmark.control.handle => {
-                            Some(write.with_data(|_, data| match Title::decode(data) {
-                                Ok(title) => Ok(Written::Title(title)),
-                                Err(_) => Control::decode(data).map(Written::Control),
+                            Some(write.with_data(|_, data| match (Title::decode(data), RemotePage::decode(data)) {
+                                (Ok(title), _) => Ok(Written::Title(title)),
+                                (_, Ok(remote)) => Ok(Written::RemotePage(remote)),
+                                _ => Control::decode(data).map(Written::Control),
                             }))
                         }
                         _ => None,
@@ -388,12 +391,17 @@ async fn session(
                     // bookmark had taken it).
                     let mut answered = None;
                     let mut titled = None;
+                    let mut remote_page = None;
                     let reply = match control {
                         // The ATT permission already demands an authenticated link; only the
                         // bonded phone (or the one just paired) may answer a sync or name books.
                         Some(_) if !authorized => event.reject(AttErrorCode::INSUFFICIENT_AUTHENTICATION),
                         Some(Ok(Written::Title(title))) => {
                             titled = Some(title);
+                            event.accept()
+                        }
+                        Some(Ok(Written::RemotePage(remote))) => {
+                            remote_page = Some(remote);
                             event.accept()
                         }
                         Some(Ok(Written::Control(control))) => {
@@ -412,6 +420,9 @@ async fn session(
                     }
                     if let Some(title) = titled {
                         EVENTS.send(AppEvent::Title(title)).await;
+                    }
+                    if let Some(remote) = remote_page {
+                        EVENTS.send(AppEvent::RemotePage(remote)).await;
                     }
                     if let Some(control) = answered {
                         answer.signal(control);

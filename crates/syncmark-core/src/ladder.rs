@@ -25,7 +25,8 @@
 //! | Up (next page; hold to repeat) | Right (front) **or** Side Down |
 //! | Down (previous page) | Left (front) **or** Side Up |
 //! | Sync (hold 1 s: next book slot) | Confirm (front) |
-//! | unused | Back (front); Power is a digital pin, handled by the firmware |
+//! | Jump to the ebook's page | Back (front) |
+//! | (firmware) | Power is a digital pin, handled by the firmware |
 //!
 //! The core's pairing chord (Up + Down held 5 s) therefore needs one "next" and one "back" button
 //! **on different ladders**: Right + Side Up, or Left + Side Down. Right + Left (one ladder)
@@ -81,19 +82,19 @@ pub fn button(key: Key) -> Option<Button> {
         Key::Right | Key::SideDown => Some(Button::Up),
         Key::Left | Key::SideUp => Some(Button::Down),
         Key::Confirm => Some(Button::Sync),
-        Key::Back => None,
+        Key::Back => Some(Button::Jump),
     }
 }
 
 /// The bookmark buttons the X4 drives, in the order of [`State`].
-pub const BUTTONS: [Button; 3] = [Button::Up, Button::Down, Button::Sync];
+pub const BUTTONS: [Button; 4] = [Button::Up, Button::Down, Button::Sync, Button::Jump];
 
 /// Which of [`BUTTONS`] are held.
-pub type State = [bool; 3];
+pub type State = [bool; 4];
 
 /// Held bookmark buttons for one reading of each ladder.
 pub fn state(raw1: u16, raw2: u16) -> State {
-    let mut held = [false; 3];
+    let mut held = [false; 4];
     for key in [ladder1(raw1), ladder2(raw2)].into_iter().flatten() {
         if let Some(b) = button(key)
             && let Some(i) = BUTTONS.iter().position(|&x| x == b)
@@ -114,7 +115,7 @@ pub struct Debouncer {
 
 impl Debouncer {
     pub const fn new() -> Self {
-        Self { stable: [false; 3], candidate: [false; 3], count: 0 }
+        Self { stable: [false; 4], candidate: [false; 4], count: 0 }
     }
 
     /// The accepted state.
@@ -185,33 +186,34 @@ mod tests {
     #[test]
     fn mapping_to_bookmark_buttons() {
         const IDLE: u16 = 4095;
-        assert_eq!(state(IDLE, IDLE), [false, false, false]);
-        assert_eq!(state(5, IDLE), [true, false, false], "Right: next page");
-        assert_eq!(state(IDLE, 5), [true, false, false], "Side Down: next page");
-        assert_eq!(state(1490, IDLE), [false, true, false], "Left: previous page");
-        assert_eq!(state(IDLE, 2240), [false, true, false], "Side Up: previous page");
-        assert_eq!(state(2690, IDLE), [false, false, true], "Confirm: sync");
-        assert_eq!(state(3510, IDLE), [false, false, false], "Back: unused");
+        assert_eq!(state(IDLE, IDLE), [false, false, false, false]);
+        assert_eq!(state(5, IDLE), [true, false, false, false], "Right: next page");
+        assert_eq!(state(IDLE, 5), [true, false, false, false], "Side Down: next page");
+        assert_eq!(state(1490, IDLE), [false, true, false, false], "Left: previous page");
+        assert_eq!(state(IDLE, 2240), [false, true, false, false], "Side Up: previous page");
+        assert_eq!(state(2690, IDLE), [false, false, true, false], "Confirm: sync");
+        assert_eq!(state(3510, IDLE), [false, false, false, true], "Back: jump to the ebook's page");
         // The pairing chord across the two ladders.
-        assert_eq!(state(5, 2240), [true, true, false], "Right + Side Up");
-        assert_eq!(state(1490, 5), [true, true, false], "Left + Side Down");
-        assert_eq!(state(2690, 5), [true, false, true]);
+        assert_eq!(state(5, 2240), [true, true, false, false], "Right + Side Up");
+        assert_eq!(state(1490, 5), [true, true, false, false], "Left + Side Down");
+        assert_eq!(state(2690, 5), [true, false, true, false]);
     }
 
     #[test]
     fn debouncer_needs_stable_samples() {
         let mut d = Debouncer::new();
-        let up = [true, false, false];
-        let none = [false; 3];
+        let up = [true, false, false, false];
+        let none = [false; 4];
         assert_eq!(d.sample(up), None);
         assert_eq!(d.sample(up), None);
         assert_eq!(d.sample(up), Some(up));
         assert_eq!(d.sample(up), None, "no repeat of the same state");
         assert_eq!(d.stable(), up);
 
-        // Release passes through other bands (Right -> Left -> Confirm -> Back -> idle).
-        assert_eq!(d.sample([false, true, false]), None);
-        assert_eq!(d.sample([false, false, true]), None);
+        // Release passes through other bands (Right -> Left -> Confirm -> Back -> idle). Back is
+        // crossed only briefly; Jump needs a 1 s hold (`buttons`).
+        assert_eq!(d.sample([false, true, false, false]), None);
+        assert_eq!(d.sample([false, false, true, false]), None);
         assert_eq!(d.sample(none), None);
         assert_eq!(d.sample(none), None);
         assert_eq!(d.sample(none), Some(none));
@@ -221,10 +223,10 @@ mod tests {
     #[test]
     fn a_glitch_back_to_the_stable_state_resets_the_count() {
         let mut d = Debouncer::new();
-        let up = [true, false, false];
+        let up = [true, false, false, false];
         assert_eq!(d.sample(up), None);
         assert_eq!(d.sample(up), None);
-        assert_eq!(d.sample([false; 3]), None);
+        assert_eq!(d.sample([false; 4]), None);
         assert_eq!(d.sample(up), None);
         assert_eq!(d.sample(up), None);
         assert_eq!(d.sample(up), Some(up));

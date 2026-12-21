@@ -21,13 +21,13 @@ use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle};
+use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Baseline, Text};
 
 use crate::heapless_str::Str;
 use syncmark_core::SyncStatus;
 
-use crate::{Bitmap, DigitSize, Link, Pairing, View, battery_percent, digit_rects, pairing_texts, status_text};
+use crate::{Bitmap, DigitSize, Ebook, Pairing, View, battery_percent, digit_rects, ebook, pairing_texts, status_text, sync_in_progress};
 
 /// The panel as the controller sees it (landscape).
 pub const NATIVE_WIDTH: u32 = 800;
@@ -124,17 +124,22 @@ pub struct Labels {
     pub front_hold: [&'static str; 4],
     /// The side buttons on the right edge, top to bottom (each at most 4 characters).
     pub side: [&'static str; 2],
+    /// The front button that jumps to the ebook's page ([`syncmark_core::Input::Jump`]), with
+    /// its label and second line; shown only while the ebook is ahead.
+    pub jump: Option<(usize, &'static str, &'static str)>,
 }
 
 /// The Xteink X4 (firmware-esp's mapping, see its README). Front, left to right: Back (unused),
 /// Confirm (sync; hold: next book), Left (previous page), Right (next page). Side: Side Up
 /// (previous), Side Down (next). The pairing chord is one "next" and one "back" button on
-/// different resistor ladders: Right + Side Up.
+/// different resistor ladders: Right + Side Up. Back, held 1 s, jumps to the ebook's page; it
+/// is labelled only while the ebook is ahead.
 pub const X4_LABELS: Labels = Labels {
     pair_hint: ["Hold NEXT and the", "upper side key 5 s"],
     front: ["", "SYNC", "PREV", "NEXT"],
     front_hold: ["", "hold: book", "", ""],
     side: ["PREV", "NEXT"],
+    jump: Some((0, "JUMP", "hold 1 s")),
 };
 
 /// Where things are, in portrait coordinates (480 x 800).
@@ -172,6 +177,15 @@ pub mod layout {
     pub const STATUS: Rectangle = Rectangle::new(Point::new(0, 460), Size::new(420, 60));
     pub const NEXT_STEP: Rectangle = Rectangle::new(Point::new(0, 540), Size::new(480, 84));
     pub const PENDING: Rectangle = Rectangle::new(Point::new(0, 644), Size::new(480, 40));
+    /// While the ebook is ahead, a framed box takes the place of the next step: "EBOOK AHEAD BY
+    /// n" (2x), then "GO TO PAGE" (2x) and the ebook's page as 60 px digits. The events waiting
+    /// move below it.
+    pub const EBOOK_BOX: Rectangle = Rectangle::new(Point::new(16, 532), Size::new(448, 128));
+    pub const EBOOK_DIGIT_W: u32 = 34;
+    pub const EBOOK_DIGIT_H: u32 = 60;
+    pub const EBOOK_DIGIT_GAP: u32 = 8;
+    pub const EBOOK_SEGMENT: u32 = 9;
+    pub const PENDING_AHEAD_Y: i32 = 670;
     /// Labels for the front buttons, each centred above its button.
     pub const RULE_HINTS: i32 = 716;
 
@@ -195,6 +209,7 @@ pub mod layout {
 }
 
 const PAGE_DIGIT: DigitSize = DigitSize { width: layout::DIGIT_W, height: layout::DIGIT_H, stroke: layout::SEGMENT };
+const EBOOK_DIGIT: DigitSize = DigitSize { width: layout::EBOOK_DIGIT_W, height: layout::EBOOK_DIGIT_H, stroke: layout::EBOOK_SEGMENT };
 const PASSKEY_DIGIT: DigitSize =
     DigitSize { width: layout::PASSKEY_DIGIT_W, height: layout::PASSKEY_DIGIT_H, stroke: layout::PASSKEY_SEGMENT };
 
@@ -224,13 +239,13 @@ fn rule<D: DrawTarget<Color = BinaryColor>>(d: &mut D, y: i32) {
 
 /// What the reader should do next, two lines of at most 22 characters (2x text).
 pub fn next_step(view: &View) -> [&'static str; 2] {
-    match (view.link, view.screen.sync) {
-        (Link::Searching, _) => ["Open the SyncMark", "app on your phone"],
-        (_, SyncStatus::Syncing) | (Link::Connected, _) => ["", ""],
-        (_, SyncStatus::Failed) => ["Press SYNC to", "try again"],
-        (_, SyncStatus::Synced) => ["Timing from here.", "Done? NEXT, then SYNC"],
-        (Link::Off, SyncStatus::Idle) if view.screen.pending > 0 => ["On your page?", "Press SYNC to save"],
-        (Link::Off, SyncStatus::Idle) => ["Start reading:", "press SYNC"],
+    // Every sync step shows the same words, so the steps cost no refresh (see `status_text`).
+    match view.screen.sync {
+        _ if sync_in_progress(view) => ["Open the SyncMark", "app on your phone"],
+        SyncStatus::Failed => ["Press SYNC to", "try again"],
+        SyncStatus::Synced => ["Timing from here.", "Done? NEXT, then SYNC"],
+        _ if view.screen.pending > 0 => ["On your page?", "Press SYNC to save"],
+        _ => ["Start reading:", "press SYNC"],
     }
 }
 
@@ -266,16 +281,80 @@ pub fn render(view: &View, fb: &mut Framebuffer, labels: &Labels) {
     // Status, what to do next, events waiting.
     rule(&mut d, layout::RULE_BOTTOM);
     text(&mut d, status_text(view), layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
-    let [step1, step2] = next_step(view);
-    text(&mut d, step1, layout::MARGIN, layout::NEXT_STEP.top_left.y, 2, Align::Left);
-    text(&mut d, step2, layout::MARGIN, layout::NEXT_STEP.top_left.y + 44, 2, Align::Left);
+    let state = ebook(view);
+    let pending_y = match state {
+        // Where to turn the paper book is the next step.
+        Ebook::Ahead { page, by } => {
+            draw_ebook_ahead(&mut d, page, by);
+            layout::PENDING_AHEAD_Y
+        }
+        _ => {
+            let [step1, step2] = next_step(view);
+            text(&mut d, step1, layout::MARGIN, layout::NEXT_STEP.top_left.y, 2, Align::Left);
+            text(&mut d, step2, layout::MARGIN, layout::NEXT_STEP.top_left.y + 44, 2, Align::Left);
+            layout::PENDING.top_left.y
+        }
+    };
     if view.screen.pending > 0 {
         line.clear();
         let marker = if view.screen.dropped > 0 { "!" } else { "" };
         line.push_fmt(format_args!("{}{} TO SYNC", marker, view.screen.pending));
-        text(&mut d, line.as_str(), layout::MARGIN, layout::PENDING.top_left.y, 2, Align::Left);
+        text(&mut d, line.as_str(), layout::MARGIN, pending_y, 2, Align::Left);
+    } else if state == Ebook::InSync {
+        draw_check(&mut d, Point::new(layout::MARGIN, pending_y + 4));
+        text(&mut d, "IN SYNC WITH EBOOK", layout::MARGIN + 44, pending_y, 2, Align::Left);
     }
-    draw_hints(&mut d, labels);
+    draw_hints(&mut d, labels, matches!(state, Ebook::Ahead { .. }));
+}
+
+/// The ebook is ahead: a framed box with how far, and the page to turn the paper book to.
+fn draw_ebook_ahead(d: &mut Portrait<'_>, page: u16, by: u16) {
+    let r = layout::EBOOK_BOX;
+    let (x, y) = (r.top_left.x, r.top_left.y);
+    r.into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 3)).draw(d).ok();
+    let mut line = Str::<24>::new();
+    // At most 20 characters (400 px) inside the frame.
+    match by {
+        1 => line.push_fmt(format_args!("EBOOK 1 PAGE AHEAD")),
+        2..100 => line.push_fmt(format_args!("EBOOK {} PAGES AHEAD", by)),
+        _ => line.push_fmt(format_args!("EBOOK AHEAD BY {}", by)),
+    }
+    text(d, line.as_str(), x + 16, y + 14, 2, Align::Left);
+    // "GO TO PAGE" centred on the digits beside it.
+    let digits_y = y + 60;
+    text(d, "GO TO PAGE", x + 16, digits_y + (layout::EBOOK_DIGIT_H as i32 - 40) / 2, 2, Align::Left);
+    let mut digits = [0u8; 4];
+    let count = number_digits(page, &mut digits);
+    let mut dx = x + 16 + 200 + 20;
+    for &digit in &digits[..count] {
+        for seg in digit_rects(Point::new(dx, digits_y), digit, EBOOK_DIGIT) {
+            seg.into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(d).ok();
+        }
+        dx += (layout::EBOOK_DIGIT_W + layout::EBOOK_DIGIT_GAP) as i32;
+    }
+}
+
+/// A check mark in a 32 x 32 box at `at`.
+fn draw_check(d: &mut Portrait<'_>, at: Point) {
+    let stroke = PrimitiveStyle::with_stroke(BinaryColor::On, 6);
+    Line::new(at + Point::new(3, 17), at + Point::new(12, 27)).into_styled(stroke).draw(d).ok();
+    Line::new(at + Point::new(12, 27), at + Point::new(30, 4)).into_styled(stroke).draw(d).ok();
+}
+
+/// The decimal digits of `n` (at most four: `MAX_PAGE`), most significant first; their count.
+fn number_digits(n: u16, out: &mut [u8; 4]) -> usize {
+    let mut count = 0;
+    let mut rest = n.min(syncmark_core::MAX_PAGE);
+    loop {
+        out[count] = (rest % 10) as u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 || count == out.len() {
+            break;
+        }
+    }
+    out[..count].reverse();
+    count
 }
 
 /// The screen left on the glass when the bookmark switches off: the book, a moon, the page
@@ -340,7 +419,7 @@ fn render_pairing(d: &mut Portrait<'_>, view: &View, pairing: Pairing, labels: &
     text(d, status, layout::MARGIN, layout::STATUS.top_left.y, 3, Align::Left);
     // The gesture names buttons by what they do: show which is which.
     if pairing == Pairing::NotPaired {
-        draw_hints(d, labels);
+        draw_hints(d, labels, false);
     }
 }
 
@@ -364,11 +443,15 @@ fn draw_title(d: &mut Portrait<'_>, title: &str) {
 
 /// Each button's job next to it: front labels above the front buttons, side labels at the
 /// right edge beside the side buttons, each marked with a short tab.
-fn draw_hints(d: &mut Portrait<'_>, labels: &Labels) {
+fn draw_hints(d: &mut Portrait<'_>, labels: &Labels, ebook_ahead: bool) {
     let ink = PrimitiveStyle::with_fill(BinaryColor::On);
     rule(d, layout::RULE_HINTS);
     let y = layout::HINTS.top_left.y;
-    for ((&x, label), hold) in layout::FRONT_X.iter().zip(labels.front).zip(labels.front_hold) {
+    let (mut front, mut front_hold) = (labels.front, labels.front_hold);
+    if ebook_ahead && let Some((i, label, hold)) = labels.jump {
+        (front[i], front_hold[i]) = (label, hold);
+    }
+    for ((&x, label), hold) in layout::FRONT_X.iter().zip(front).zip(front_hold) {
         if label.is_empty() {
             continue;
         }
@@ -473,6 +556,7 @@ mod tests {
         front: ["", "SYNC", "PREV", "NEXT"],
         front_hold: ["", "hold: book", "", ""],
         side: ["PREV", "NEXT"],
+        jump: Some((0, "JUMP", "hold 1 s")),
     };
 
     fn view(page: u16) -> View {
@@ -482,6 +566,7 @@ mod tests {
             link: Link::Off,
             pairing: None,
             title: Title::empty(0),
+            ebook_page: 0,
         }
     }
 
@@ -794,6 +879,141 @@ mod tests {
         std::println!("{}", ascii(&fb));
     }
 
+    /// Feeds views to the display task's decision (render, compare with the glass,
+    /// `RefreshPolicy::plan`) and returns the refreshes it would draw.
+    fn refreshes(views: &[View]) -> Vec<syncmark_core::refresh::Refresh> {
+        use syncmark_core::refresh::{PARTIALS_BEFORE_FULL_426, RefreshPolicy};
+        let mut policy = RefreshPolicy::with_partials_before_full(PARTIALS_BEFORE_FULL_426);
+        let mut shown = Box::new(Framebuffer::white());
+        let mut out = Vec::new();
+        for (t, v) in views.iter().enumerate() {
+            let next = rendered(v);
+            if let Some(kind) = policy.plan(*next == *shown, t as u32) {
+                out.push(kind);
+                shown = next;
+            }
+        }
+        out
+    }
+
+    /// The views the app shows during a sync (firmware/src/app.rs): the search, the answer
+    /// (with the ebook's page already stored), the link going down. Connecting and the start of
+    /// the sync are not shown.
+    fn sync_views(before: View, ebook_page: u16) -> Vec<View> {
+        let mut v = before;
+        let mut out = std::vec![v];
+        v.link = Link::Searching;
+        out.push(v);
+        v.link = Link::Connected;
+        v.screen.sync = SyncStatus::Syncing;
+        v.ebook_page = ebook_page;
+        // Shown only if a page is turned meanwhile; it must look like the search anyway.
+        out.push(v);
+        v.screen.sync = SyncStatus::Synced;
+        v.screen.pending = 0;
+        out.push(v);
+        v.link = Link::Off;
+        out.push(v);
+        out
+    }
+
+    #[test]
+    fn a_sync_draws_two_partials_whatever_it_finds() {
+        use syncmark_core::refresh::Refresh::*;
+        let mut idle = view(77);
+        idle.screen.pending = 5;
+        for ebook_page in [0, 77, 143] {
+            // The first frame is the boot's full refresh; then "SYNCING" and the result.
+            assert_eq!(refreshes(&sync_views(idle, ebook_page)), [Full, Partial, Partial], "ebook at {ebook_page}");
+        }
+        // Right after another sync, "SYNCED" is still on screen: still two.
+        let mut synced = idle;
+        (synced.screen.sync, synced.screen.pending, synced.ebook_page) = (SyncStatus::Synced, 0, 77);
+        assert_eq!(refreshes(&sync_views(synced, 77)), [Full, Partial, Partial]);
+    }
+
+    #[test]
+    fn page_turns_are_partials_and_the_same_view_is_not_redrawn() {
+        use syncmark_core::refresh::Refresh::*;
+        // Boot on page 1, fifteen turns, the same view again, a battery reading (the percent
+        // appears), another reading with the same percent.
+        let mut views: Vec<View> = (1..=16).map(view).collect();
+        views.push(view(16));
+        let mut battery = view(16);
+        battery.battery_mv = 4100;
+        views.push(battery);
+        battery.battery_mv = 4105;
+        assert_eq!(battery_percent(4100), battery_percent(4105));
+        views.push(battery);
+        let mut expected = std::vec![Full];
+        expected.extend([Partial; 15]);
+        // The sixteenth partial would be owed a full refresh: the battery percent pays it.
+        expected.push(Full);
+        assert_eq!(refreshes(&views), expected);
+    }
+
+    #[test]
+    fn ebook_ahead_shows_the_page_to_turn_to_until_caught_up() {
+        let mut v = view(80);
+        v.ebook_page = 143;
+        let ahead = rendered(&v);
+        assert!(black_in(&ahead, layout::EBOOK_BOX) > 3000, "{}", ascii(&ahead));
+        assert_eq!(crate::ebook(&v), Ebook::Ahead { page: 143, by: 63 });
+        // The JUMP label over the Back key, only while ahead.
+        let back = Rectangle::new(Point::new(layout::FRONT_X[0] - 40, layout::HINTS.top_left.y), Size::new(80, 70));
+        assert!(black_in(&ahead, back) > 0);
+        // The three digits of 143 in the box.
+        let digits_x = layout::EBOOK_BOX.top_left.x + 16 + 200 + 20;
+        let digits_y = layout::EBOOK_BOX.top_left.y + 60;
+        let read: Vec<Option<u8>> = (0..3)
+            .map(|i| {
+                let at = Point::new(digits_x + i * (layout::EBOOK_DIGIT_W + layout::EBOOK_DIGIT_GAP) as i32, digits_y);
+                let all: Vec<Rectangle> = digit_rects(at, 8, EBOOK_DIGIT).collect();
+                (0..10u8).find(|&d| {
+                    let lit: Vec<Rectangle> = digit_rects(at, d, EBOOK_DIGIT).collect();
+                    all.iter().all(|seg| {
+                        let (cx, cy) = center(*seg);
+                        is_black(&ahead, cx, cy) == lit.contains(seg)
+                    })
+                })
+            })
+            .collect();
+        assert_eq!(read, [Some(1), Some(4), Some(3)], "{}", ascii(&ahead));
+
+        // Caught up (turned or jumped to 143): no box, no JUMP.
+        v.screen.page = 143;
+        v.screen.pending = 2;
+        let caught_up = rendered(&v);
+        let mut unknown = v;
+        unknown.ebook_page = 0;
+        assert!(caught_up == rendered(&unknown), "the same screen as without an ebook");
+        assert_eq!(black_in(&caught_up, back), 0);
+        assert_eq!(crate::ebook(&v), Ebook::Quiet, "pages turned since: the TO SYNC count speaks");
+
+        // During a sync nothing is said about the ebook (it is about to be updated).
+        v.screen.page = 80;
+        v.link = Link::Searching;
+        assert_eq!(crate::ebook(&v), Ebook::Quiet);
+        assert_eq!(black_in(&rendered(&v), back), 0);
+    }
+
+    #[test]
+    fn in_sync_is_said_when_nothing_waits_and_the_ebook_is_not_ahead() {
+        let pending_row = layout::PENDING;
+        let mut v = view(143);
+        v.ebook_page = 143;
+        assert_eq!(crate::ebook(&v), Ebook::InSync);
+        let in_sync = rendered(&v);
+        assert!(black_in(&in_sync, pending_row) > 0);
+        assert_eq!(black_in(&rendered(&view(143)), pending_row), 0, "unknown ebook: nothing");
+        // The ebook behind (a slot not read in the last sync): no claim either way.
+        v.ebook_page = 142;
+        assert_eq!(crate::ebook(&v), Ebook::Quiet);
+        // One page ahead is ahead.
+        v.ebook_page = 144;
+        assert_eq!(crate::ebook(&v), Ebook::Ahead { page: 144, by: 1 });
+    }
+
     #[test]
     fn label_lengths_fit() {
         for s in X4_LABELS.pair_hint {
@@ -840,6 +1060,26 @@ mod tests {
         v.screen.page = 77;
         v.screen.pending = 21;
         shots.push(("clicked", v));
+        // A sync: one screen for searching, connected and sending, then the result.
+        v.link = Link::Searching;
+        shots.push(("syncing", v));
+        v.link = Link::Off;
+        v.screen.sync = SyncStatus::Synced;
+        v.screen.pending = 0;
+        v.ebook_page = 77;
+        shots.push(("synced-in-sync", v));
+        v.ebook_page = 143;
+        shots.push(("synced-ebook-ahead", v));
+        v.screen.sync = SyncStatus::Idle;
+        v.screen.page = 80;
+        v.screen.pending = 3;
+        shots.push(("ebook-ahead-catching-up", v));
+        v.screen.page = 143;
+        v.screen.pending = 4;
+        shots.push(("caught-up", v));
+        v.ebook_page = 0;
+        v.screen.page = 77;
+        v.screen.pending = 21;
         v.pairing = Some(Pairing::NotPaired);
         shots.push(("not-paired", v));
         for (name, v) in shots {

@@ -1,6 +1,7 @@
 //! The e-paper task: renders the latest [`View`] for the 4.26" panel in portrait and drives the
-//! SSD1677, with the same refresh policy as the nRF boards (partial per change, full after 5
-//! partials and at least daily; a full refresh takes ~1.6 s, a partial ~0.5 s: both unverified).
+//! SSD1677: a partial refresh per change, a full one after
+//! `PARTIALS_BEFORE_FULL_426` partials and at least daily (measured on an X4: full ~3.9 s, partial
+//! ~0.75 s). A view that renders to the image already on the glass is not drawn at all.
 //!
 //! The two 48 000-byte frames (new and on-glass, the latter for the differential waveform) are
 //! static, zero-initialised (`.bss`) and whitened at start.
@@ -15,10 +16,10 @@ use esp_hal::Async;
 use esp_hal::gpio::{Input, Output};
 use esp_hal::spi::master::Spi;
 use static_cell::ConstStaticCell;
-use syncmark_core::refresh::{Refresh, RefreshPolicy};
+use syncmark_core::refresh::{PARTIALS_BEFORE_FULL_426, Refresh, RefreshPolicy};
 use syncmark_display::screen426::{self, BUFFER_LEN, Framebuffer, X4_LABELS};
 use syncmark_display::ssd1677::{self, Ssd1677};
-use syncmark_display::{Bitmap, View};
+use syncmark_display::{Bitmap, Ebook, View};
 
 use crate::clock;
 
@@ -52,7 +53,7 @@ pub async fn task(mut epd: Epd) {
     // What the panel shows is unknown at boot; the policy's first refresh is a full one.
     shown.clear_white();
     let (mut next, mut shown) = (next, shown);
-    let mut policy = RefreshPolicy::new();
+    let mut policy = RefreshPolicy::with_partials_before_full(PARTIALS_BEFORE_FULL_426);
     let mut last: Option<View> = None;
     loop {
         let next_up = match (policy.full_due_at(), last) {
@@ -88,7 +89,7 @@ pub async fn task(mut epd: Epd) {
                 ASLEEP.signal(());
                 AWAKE.wait().await;
                 // Still on: show the page again.
-                policy = RefreshPolicy::new();
+                policy = RefreshPolicy::with_partials_before_full(PARTIALS_BEFORE_FULL_426);
                 last = None;
                 if let Some(view) = newest
                     && !VIEW.signaled()
@@ -104,8 +105,16 @@ pub async fn task(mut epd: Epd) {
             continue;
         }
 
+        let rendering = embassy_time::Instant::now();
         screen426::render(&view, next, &X4_LABELS);
-        let kind = policy.next(now);
+        let render_ms = rendering.elapsed().as_millis();
+        // A view that changes nothing on the glass (the link state behind "SYNCING", the same
+        // battery percent) is not drawn; only the daily full refresh redraws the same image.
+        let Some(kind) = policy.plan(next.0 == shown.0, now) else {
+            info!("display: unchanged, no refresh (render {} ms, {})", render_ms, EbookLog(&view));
+            last = Some(view);
+            continue;
+        };
         let name = match kind {
             Refresh::Full => "full",
             Refresh::Partial => "partial",
@@ -114,7 +123,7 @@ pub async fn task(mut epd: Epd) {
             let _panel = PANEL.lock().await;
             let started = embassy_time::Instant::now();
             match with_timeout(UPDATE_TIMEOUT, epd.update(next, shown, kind)).await {
-                Ok(Ok(())) => info!("display: {} refresh ({} ms)", name, started.elapsed().as_millis()),
+                Ok(Ok(())) => info!("display: {} refresh ({} ms, render {} ms, {})", name, started.elapsed().as_millis(), render_ms, EbookLog(&view)),
                 Ok(Err(e)) => warn!("display: {} refresh failed ({})", name, error_name(e)),
                 Err(_) => warn!("display: {} refresh timed out", name),
             }
@@ -129,5 +138,19 @@ fn error_name(e: ssd1677::Error) -> &'static str {
         ssd1677::Error::Spi(_) => "spi",
         ssd1677::Error::Pin(_) => "pin",
         ssd1677::Error::BusyTimeout => "busy timeout",
+    }
+}
+
+/// What the screen says about the ebook, for the log: `ebook ahead, go to 143`, `ebook in sync`
+/// or `ebook quiet`.
+struct EbookLog<'a>(&'a View);
+
+impl core::fmt::Display for EbookLog<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match syncmark_display::ebook(self.0) {
+            Ebook::Ahead { page, by } => write!(f, "ebook ahead by {}, go to {}", by, page),
+            Ebook::InSync => f.write_str("ebook in sync"),
+            Ebook::Quiet => f.write_str("ebook quiet"),
+        }
     }
 }

@@ -33,6 +33,13 @@ pub enum Input {
     /// Enter pairing mode (Up + Down held, see [`crate::buttons`]). The bookmark state is
     /// unchanged; the firmware forgets its bonded phone and advertises for a new one.
     Pair,
+    /// "Take me to the ebook's page" (the X4's Back key). The bookmark does not know where the
+    /// ebook is, so it ignores this; the firmware, which keeps the companion's
+    /// [`crate::protocol::RemotePage`]s, answers it with [`Input::GoTo`].
+    Jump,
+    /// Turn straight to `page` of the current slot, as if the reader had turned there page by
+    /// page: the time on the current page is logged, the pages in between get none.
+    GoTo { page: u16 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,14 +250,20 @@ impl<const N: usize> Bookmark<N> {
                 self.sync = SyncStatus::Synced;
             }
             Input::SyncFailed => self.sync = SyncStatus::Failed,
-            Input::Pair => {}
+            Input::Pair | Input::Jump => {}
+            Input::GoTo { page } => self.go_to(now_s, page),
         }
         display.show(&self.screen());
     }
 
     fn turn(&mut self, now_s: u32, delta: i32) {
         let current = self.pages[self.slot as usize];
-        let next = (current as i32 + delta).clamp(1, MAX_PAGE as i32) as u16;
+        self.go_to(now_s, (current as i32 + delta).clamp(1, MAX_PAGE as i32) as u16);
+    }
+
+    fn go_to(&mut self, now_s: u32, page: u16) {
+        let current = self.pages[self.slot as usize];
+        let next = page.clamp(1, MAX_PAGE);
         if next == current {
             return;
         }
@@ -648,5 +661,25 @@ mod tests {
         bm.handle(Input::Sync, 10, &mut d, &mut l);
         bm.handle(Input::Sync, 10, &mut d, &mut l);
         assert_eq!(bm.pending().len(), 1);
+    }
+
+    #[test]
+    fn go_to_turns_straight_to_a_page_and_logs_only_the_page_left() {
+        let (mut bm, mut d, mut l) = rig::<16>();
+        bm.handle(Input::Up, 60, &mut d, &mut l);
+        bm.handle(Input::GoTo { page: 143 }, 200, &mut d, &mut l);
+        assert_eq!(bm.screen().page, 143);
+        assert_eq!(bm.page_since_s(), 200);
+        assert_eq!(bm.pending(), &[
+            PageEvent { slot: 0, page: 1, start_s: 0, duration_s: 60 },
+            PageEvent { slot: 0, page: 2, start_s: 60, duration_s: 140 },
+        ]);
+        // Same page, or the bookmark-only Jump: nothing changes.
+        bm.handle(Input::GoTo { page: 143 }, 300, &mut d, &mut l);
+        bm.handle(Input::Jump, 300, &mut d, &mut l);
+        assert_eq!(bm.pending().len(), 2);
+        assert_eq!(bm.page_since_s(), 200);
+        bm.handle(Input::GoTo { page: 60_000 }, 400, &mut d, &mut l);
+        assert_eq!(bm.screen().page, MAX_PAGE);
     }
 }

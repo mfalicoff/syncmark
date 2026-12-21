@@ -171,6 +171,45 @@ pub struct View {
     /// The current slot's book, as the companion last sent it (empty: not known). Only the
     /// X4 screen has room for it.
     pub title: Title,
+    /// Where the ebook of the current slot is, as a paper page, from the companion's last
+    /// [`syncmark_core::protocol::RemotePage`] (0: not known). See [`ebook`].
+    pub ebook_page: u16,
+}
+
+/// The paper book against the ebook, for the current slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ebook {
+    /// Nothing to say: the ebook's page is not known or behind (a slot not read in the last
+    /// sync), the bookmark is syncing (what it knows is about to change), or the reader turned
+    /// pages since (the "to sync" count says so).
+    Quiet,
+    /// The ebook is `by` pages past the paper page, at `page`: turn the paper book to `page`.
+    Ahead { page: u16, by: u16 },
+    /// Nothing waits to be synced and the ebook is on the paper page. (The companion sends the
+    /// paper page itself when its mapping reads the ebook within a page of it.)
+    InSync,
+}
+
+/// Between the Sync press and the phone's answer. Once the answer is in (Synced or Failed) the
+/// result shows, even while the link is still being closed: the link going down afterwards then
+/// changes nothing on screen.
+pub fn sync_in_progress(view: &View) -> bool {
+    match (view.link, view.screen.sync) {
+        (_, SyncStatus::Syncing) | (Link::Searching, _) | (Link::Connected, SyncStatus::Idle) => true,
+        (Link::Connected | Link::Off, _) => false,
+    }
+}
+
+/// What the screen says about the ebook. Turning pages updates it at once: catching up with the
+/// ebook clears "ahead".
+pub fn ebook(view: &View) -> Ebook {
+    let (paper, ebook) = (view.screen.page, view.ebook_page);
+    match () {
+        _ if ebook == 0 || sync_in_progress(view) => Ebook::Quiet,
+        _ if ebook > paper => Ebook::Ahead { page: ebook, by: ebook - paper },
+        _ if ebook == paper && view.screen.pending == 0 => Ebook::InSync,
+        _ => Ebook::Quiet,
+    }
 }
 
 /// Battery level in percent from a single-cell LiPo voltage (rough resting-voltage curve;
@@ -256,9 +295,17 @@ pub fn render(view: &View, fb: &mut Framebuffer) {
     // The page number, as big as it fits.
     draw_number(fb, view.screen.page);
 
-    // Bottom bar: sync / radio state on the left, pending events on the right.
+    // Bottom bar: sync / radio state (or where the ebook is) on the left, pending events on the
+    // right. An ebook that is ahead matters more than "SYNCED", not more than a failure.
     Rectangle::new(Point::new(0, 156), Size::new(WIDTH, 2)).into_styled(fill).draw(fb).ok();
-    Text::with_text_style(status_text(view), Point::new(4, 170), text, left).draw(fb).ok();
+    line.clear();
+    match (ebook(view), view.screen.sync) {
+        (_, SyncStatus::Failed) => line.push_fmt(format_args!("{}", status_text(view))),
+        (Ebook::Ahead { page, .. }, _) => line.push_fmt(format_args!("EBOOK AT {}", page)),
+        (Ebook::InSync, SyncStatus::Idle) if status_text(view).is_empty() => line.push_fmt(format_args!("IN SYNC")),
+        _ => line.push_fmt(format_args!("{}", status_text(view))),
+    }
+    Text::with_text_style(line.as_str(), Point::new(4, 170), text, left).draw(fb).ok();
     if view.screen.pending > 0 {
         line.clear();
         let marker = if view.screen.dropped > 0 { "!" } else { "" };
@@ -268,15 +315,18 @@ pub fn render(view: &View, fb: &mut Framebuffer) {
 }
 
 /// The sync / radio state line of the page screen (empty when idle with nothing to say).
+///
+/// Searching for the phone, connected and sending are all "SYNCING": each step drawn on its own
+/// cost a partial refresh (three in a row, under 2 s apart); the result is what the reader waits
+/// for.
 pub fn status_text(view: &View) -> &'static str {
     match (view.link, view.screen.sync) {
-        (Link::Searching, _) => "SEARCHING",
-        (Link::Connected, SyncStatus::Idle) => "CONNECTED",
-        (_, SyncStatus::Syncing) => "SYNCING",
+        _ if sync_in_progress(view) => "SYNCING",
         (_, SyncStatus::Synced) => "SYNCED",
         (_, SyncStatus::Failed) => "SYNC FAILED",
-        (Link::Off, SyncStatus::Idle) if view.battery_mv != 0 && battery_percent(view.battery_mv) < LOW_BATTERY_PERCENT => "LOW BATTERY",
-        (Link::Off, SyncStatus::Idle) => "",
+        // Idle, link off.
+        _ if view.battery_mv != 0 && battery_percent(view.battery_mv) < LOW_BATTERY_PERCENT => "LOW BATTERY",
+        _ => "",
     }
 }
 
@@ -466,6 +516,7 @@ mod tests {
             link: Link::Off,
             pairing: None,
             title: Title::empty(0),
+            ebook_page: 0,
         }
     }
 
@@ -666,5 +717,40 @@ mod tests {
             assert!(p >= last);
             last = p;
         }
+    }
+
+    #[test]
+    fn small_screen_names_the_ebook_page_when_ahead() {
+        let bar = Rectangle::new(Point::new(0, 160), Size::new(150, 40));
+        let mut v = view(80);
+        let plain = rendered(&v);
+        v.ebook_page = 143;
+        let ahead = rendered(&v);
+        assert!(ahead.black_in(bar) > plain.black_in(bar), "\"EBOOK AT 143\"");
+        // A failure outranks it; while syncing it is not shown.
+        v.screen.sync = SyncStatus::Failed;
+        let mut failed = view(80);
+        failed.screen.sync = SyncStatus::Failed;
+        assert!(rendered(&v) == rendered(&failed));
+        v.screen.sync = SyncStatus::Idle;
+        v.link = Link::Searching;
+        let mut searching = view(80);
+        searching.link = Link::Searching;
+        assert!(rendered(&v) == rendered(&searching));
+        // In sync: a short note where the status goes.
+        let mut v = view(143);
+        v.ebook_page = 143;
+        assert!(rendered(&v).black_in(bar) > 0);
+    }
+
+    #[test]
+    fn every_sync_step_before_the_answer_reads_syncing() {
+        let mut v = view(5);
+        for (link, sync) in [(Link::Searching, SyncStatus::Idle), (Link::Searching, SyncStatus::Synced), (Link::Connected, SyncStatus::Idle), (Link::Connected, SyncStatus::Syncing)] {
+            (v.link, v.screen.sync) = (link, sync);
+            assert_eq!(status_text(&v), "SYNCING", "{link:?} {sync:?}");
+        }
+        (v.link, v.screen.sync) = (Link::Connected, SyncStatus::Synced);
+        assert_eq!(status_text(&v), "SYNCED", "the answer shows before the link is down");
     }
 }

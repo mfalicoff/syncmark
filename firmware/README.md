@@ -363,9 +363,11 @@ Both rotate through their pages (wear levelling). Writes go through `nrf-mpsl`'s
 fits them between radio events.
 
 **Screen**: `BOOK n` and a battery icon on top, the page number as 100 px seven-segment digits,
-and at the bottom the sync state (`SEARCHING`, `CONNECTED`, `SYNCING`, `SYNCED`, `SYNC FAILED`,
-`LOW BATTERY` below 15 %) and the count of events not yet synced (`!` before it if events were
-dropped). The **pairing screen** replaces it while pairing: `PAIR PHONE`, an instruction, and
+and at the bottom the sync state (`SYNCING` from the Sync press until the phone answers, then
+`SYNCED` or `SYNC FAILED`; `LOW BATTERY` below 15 %) or where the ebook is (`EBOOK AT 143` while
+it is ahead, `IN SYNC`), and the count of events not yet synced (`!` before it if events were
+dropped). A view that renders to the image already shown is not drawn, so a sync costs two
+partial refreshes. The **pairing screen** replaces it while pairing: `PAIR PHONE`, an instruction, and
 the 6-digit passkey as seven-segment digits; then `PAIRED` or `TRY AGAIN` for 5 s. A Sync press
 with no paired phone shows `NOT PAIRED` with the gesture to pair for 5 s.
 
@@ -435,7 +437,7 @@ sequenceDiagram
     participant B as Bookmark
     participant P as Phone app
     Reader->>B: short press Sync
-    B->>B: advertise "SyncMark" (up to 60 s), screen SEARCHING
+    B->>B: advertise "SyncMark" (up to 60 s), screen SYNCING
     P->>B: connect, MTU exchange (247)
     B->>P: request data length 251, 2M PHY, security request
     P->>B: encrypt with the bond's LTK (bookmark checks it is the stored bond)
