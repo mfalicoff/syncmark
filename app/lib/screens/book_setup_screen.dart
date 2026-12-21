@@ -83,6 +83,10 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
   String? _findMessage;
 
   bool get _editing => widget.settings != null;
+
+  /// Whether pages will follow the ebook's text (its EPUB can be read), so the page count is
+  /// usually enough and the story bounds and checkpoints are only fine-tuning.
+  bool get _byText => (_downloadUrl ?? widget.entry?.downloadUrl) != null;
   String get _title => widget.settings?.title ?? widget.entry!.title;
   String get _document => widget.settings?.document ?? widget.entry!.document!;
   int? get _coverId => widget.settings?.bookId ?? _bookId ?? widget.entry?.id;
@@ -252,6 +256,7 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
         story: _story(total),
         checkpoints: checkpoints,
         page: page,
+        downloadUrl: _downloadUrl ?? widget.entry?.downloadUrl,
       );
     } catch (_) {
       return null;
@@ -313,6 +318,7 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
         story: _story(total),
         checkpoints: next,
         page: page,
+        downloadUrl: _downloadUrl ?? widget.entry?.downloadUrl,
       );
     } catch (e) {
       setState(() => _checkpointError = '$e');
@@ -542,8 +548,11 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Chapters are not the same length in every edition. If the ebook drifts from your page, pin a '
-          'page to where its chapter starts in the ebook.',
+          _byText
+              ? 'Only if the ebook drifts from your page in places: pin a page to where its chapter starts in '
+                    'the ebook.'
+              : 'Chapters are not the same length in every edition. If the ebook drifts from your page, pin a '
+                    'page to where its chapter starts in the ebook.',
           style: geist(13, color: Palette.muted, height: 1.45),
         ),
         for (final c in _checkpoints) ...[
@@ -726,15 +735,19 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
                     children: [
                       Row(
                         children: [
-                          Expanded(child: Text('Line up with the ebook', style: theme.textTheme.titleMedium)),
-                          _pill('Optional', background: Palette.orangeTint, color: Palette.orangeText),
+                          Expanded(child: Text('Fine-tune with the ebook', style: theme.textTheme.titleMedium)),
+                          _pill('Optional', background: Palette.surfaceHighest, color: Palette.muted),
                         ],
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Editions differ: forewords, notes and appendices move things around. Mark where the story '
-                        'runs in your copy and in the ebook, and pages land in the right chapter. Leave blank to map '
-                        'pages proportionally.',
+                        _byText
+                            ? 'The page count is usually enough: pages follow the ebook\'s text. If your edition '
+                                  'has a long foreword, notes or appendices the ebook does not, mark where the story '
+                                  'runs in each.'
+                            : 'Editions differ: forewords, notes and appendices move things around. Mark where the '
+                                  'story runs in your copy and in the ebook, and pages land in the right chapter. '
+                                  'Leave blank to map pages proportionally.',
                         style: geist(13, color: Palette.muted, height: 1.45),
                       ),
                       const SizedBox(height: 14),

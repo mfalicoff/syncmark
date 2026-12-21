@@ -157,7 +157,8 @@ enum ReadingActivityController {
             percentage: live.percentage,
             sessionStart: Date(timeIntervalSince1970: TimeInterval(started)),
             pageStart: Date(timeIntervalSince1970: TimeInterval(live.pageStartedAt ?? started)),
-            pending: live.pending
+            pending: live.pending,
+            syncText: live.syncText
         )
         // Shown as "ended" once the session lapses (no press for the reading policy's max gap).
         let stale = live.endsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }

@@ -81,6 +81,8 @@ struct LiveView: Decodable {
     var endsAt: Int64?
     var pending: Int
     var hardwareSource: Bool
+    /// The page against the ebook in BookOrbit, one short line (e.g. "In sync with the ebook").
+    var syncText: String?
 
     enum CodingKeys: String, CodingKey {
         case active, title, page, percentage, pending
@@ -89,5 +91,6 @@ struct LiveView: Decodable {
         case pageStartedAt = "page_started_at"
         case endsAt = "ends_at"
         case hardwareSource = "hardware_source"
+        case syncText = "sync_text"
     }
 }

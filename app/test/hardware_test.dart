@@ -162,7 +162,10 @@ void main() {
     await tester.pump();
     expect(connection.written, isEmpty, reason: 'nothing to answer before all events arrived');
     connection.frames$.add(eventsFrame([(0, 40, 100, 300), (0, 41, 400, 500)]));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
     await tester.pump();
 
     expect(connection.written, [
@@ -170,8 +173,13 @@ void main() {
       [2, 5, 1],
       [2, 5, 2],
       [2, 5, 3],
+      // Where the ebook is, per slot: unknown here (BookOrbit is unreachable in this test).
+      [2, 6, 0, 0, 0],
+      [2, 6, 1, 0, 0],
+      [2, 6, 2, 0, 0],
+      [2, 6, 3, 0, 0],
       [2, 3, 2, 0],
-    ], reason: 'every slot\'s title, then Ack 2, encoded by Rust');
+    ], reason: 'every slot\'s title and ebook page, then Ack 2, encoded by Rust');
     expect(connection.disconnected, isTrue);
     expect(pageShown(tester), '42', reason: "the hardware's page");
     final view = app.view();

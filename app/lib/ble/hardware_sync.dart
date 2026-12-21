@@ -24,6 +24,8 @@ class HardwareSyncController extends ChangeNotifier {
     required this.app,
     required this.link,
     this.onSynced,
+    this.beforeAnswer,
+    this.beforeAnswerTimeout = const Duration(seconds: 8),
     this.retryDelay = const Duration(seconds: 5),
     this.frameTimeout = const Duration(seconds: 30),
   });
@@ -34,6 +36,13 @@ class HardwareSyncController extends ChangeNotifier {
   /// Called after each saved sync (e.g. to upload to BookOrbit).
   final void Function(HardwareSyncSummary summary)? onSynced;
   final Duration retryDelay;
+
+  /// Run once a sync is saved, before answering the bookmark: a sync with BookOrbit, so the
+  /// pages just read are checked against the ebook and the bookmark is told where the ebook is
+  /// now ([SyncMarkApp.remotePageControls]). The bookmark waits 30 s for the answer, so this
+  /// gets [beforeAnswerTimeout]; past that (or offline) the last known positions go.
+  final Future<void> Function()? beforeAnswer;
+  final Duration beforeAnswerTimeout;
 
   /// Longest gap between notifications before the app gives up on a sync.
   final Duration frameTimeout;
@@ -137,11 +146,22 @@ class HardwareSyncController extends ChangeNotifier {
       final outcome = await done.future;
       // Not awaited: cancelling may wait for the platform; the answer should go out first.
       unawaited(sub.cancel());
-      // The book titles first, for the bookmark's screen. Firmware from before titles rejects
-      // them; that must not cost the sync, so stop sending them and answer as usual.
-      for (final title in outcome.titles) {
+      final saved = outcome.error == null && outcome.summary != null;
+      final before = beforeAnswer;
+      if (saved && before != null) {
         try {
-          await connection.writeControl(title);
+          await before().timeout(beforeAnswerTimeout);
+        } catch (_) {
+          // Offline or slow: the bookmark gets the last known ebook positions.
+        }
+      }
+      // The book titles first, for the bookmark's screen, then where the ebook is for each
+      // slot. Firmware from before these rejects them; that must not cost the sync, so stop
+      // sending them and answer as usual.
+      final extras = [...outcome.titles, if (saved) ...app.remotePageControls()];
+      for (final message in extras) {
+        try {
+          await connection.writeControl(message);
         } catch (_) {
           break;
         }

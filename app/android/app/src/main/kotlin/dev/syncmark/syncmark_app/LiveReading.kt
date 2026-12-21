@@ -37,6 +37,8 @@ object LiveReading {
     const val ACTION_END = "dev.syncmark.live.END"
     const val REMOTE_INPUT_PAGE = "page"
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+    /** Palette.violet in lib/theme.dart: the ebook's position. */
+    private const val EBOOK_VIOLET = 0xFF9B8CFF.toInt()
 
     /** Dart tells us where the state file is; kept so actions work when Flutter is not running. */
     fun setStatePath(context: Context, path: String) {
@@ -97,7 +99,8 @@ object LiveReading {
         val total = live.totalPages
         val percent = live.percentage?.let { " · ${(it * 100).toInt()}%" } ?: ""
         val pageText = if (total != null) "Page ${live.page} of $total$percent" else "Page ${live.page}"
-        val pendingText = if (live.pending > 0) " · ${live.pending} to sync" else ""
+        // Where the page stands against the ebook says more than a queue count; fall back to that.
+        val pendingText = live.syncText?.let { " · $it" } ?: if (live.pending > 0) " · ${live.pending} to sync" else ""
         val now = nowUnix()
 
         val builder = Notification.Builder(context, CHANNEL)
@@ -128,12 +131,15 @@ object LiveReading {
             builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
             builder.setShortCriticalText("p. ${live.page}")
             if (total != null && total > 0) {
-                builder.setStyle(
-                    Notification.ProgressStyle()
-                        .setStyledByProgress(true)
-                        .setProgressSegments(listOf(Notification.ProgressStyle.Segment(total)))
-                        .setProgress(live.page.coerceIn(0, total)),
-                )
+                val style = Notification.ProgressStyle()
+                    .setStyledByProgress(true)
+                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(total)))
+                    .setProgress(live.page.coerceIn(0, total))
+                // The ebook's place, in the app's violet, when it is somewhere else.
+                live.ebookPage?.takeIf { it != live.page && it in 1..total }?.let {
+                    style.setProgressPoints(listOf(Notification.ProgressStyle.Point(it).setColor(EBOOK_VIOLET)))
+                }
+                builder.setStyle(style)
             }
         } else if (total != null && total > 0) {
             builder.setProgress(total, live.page.coerceIn(0, total), false)

@@ -7,22 +7,17 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `book_with`, `change_book`, `client`, `control_bytes`, `covers_dir`, `end_session_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `resume_virtual`, `save`, `session_at`, `set_page_at`, `start_session_at`, `touch_session`, `view_at`, `view_of`
+// These functions are ignored because they are not marked as `pub`: `add_missing_layouts`, `book_with`, `change_book`, `client`, `control_bytes`, `covers_dir`, `ebook_of`, `end_session_at`, `fetched_layout`, `fetched_layouts`, `follow_ebook_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `record_remote`, `refresh_remote_with`, `resume_virtual`, `save`, `saved_layout`, `session_at`, `set_page_at`, `slot_books`, `start_session_at`, `sync_with`, `touch_session`, `view_at`, `view_of`, `with_mapping_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inner`, `PairedDevice`, `Saved`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The KOReader key for a password (its MD5). Store this, not the password.
 String credentialKey({required String password}) =>
     RustLib.instance.api.crateApiSyncmarkCredentialKey(password: password);
 
 /// Check the server URL and login.
-Future<void> checkConnection({
-  required Connection connection,
-  required String deviceId,
-}) => RustLib.instance.api.crateApiSyncmarkCheckConnection(
-  connection: connection,
-  deviceId: deviceId,
-);
+Future<void> checkConnection({required Connection connection, required String deviceId}) =>
+    RustLib.instance.api.crateApiSyncmarkCheckConnection(connection: connection, deviceId: deviceId);
 
 /// One page of the BookOrbit library, for the book picker.
 /// Download the ebook and read its chapters, to line a paper edition up with it.
@@ -36,35 +31,32 @@ Future<EbookOutline> fetchOutline({
   downloadUrl: downloadUrl,
 );
 
-Future<CatalogResult> fetchCatalog({
-  required Connection connection,
-  required String deviceId,
-  String? cursor,
-}) => RustLib.instance.api.crateApiSyncmarkFetchCatalog(
-  connection: connection,
-  deviceId: deviceId,
-  cursor: cursor,
-);
+Future<CatalogResult> fetchCatalog({required Connection connection, required String deviceId, String? cursor}) =>
+    RustLib.instance.api.crateApiSyncmarkFetchCatalog(connection: connection, deviceId: deviceId, cursor: cursor);
 
 /// Where `page` would land in the ebook (0-1) with these settings, without saving anything:
 /// checks settings being edited (the error says what is wrong) and shows where a page goes.
+/// With the ebook's `download_url`, pages map by its text when its layout is known (read by
+/// [`fetch_outline`] this run, or kept with a book already set up), so the preview is exactly
+/// what a sync would send.
 double previewPercentage({
   required int totalPages,
   required int pageOffset,
   StorySetup? story,
   required List<Checkpoint> checkpoints,
   required int page,
+  String? downloadUrl,
 }) => RustLib.instance.api.crateApiSyncmarkPreviewPercentage(
   totalPages: totalPages,
   pageOffset: pageOffset,
   story: story,
   checkpoints: checkpoints,
   page: page,
+  downloadUrl: downloadUrl,
 );
 
 /// The SyncFailed control message, for when the app gives up on a sync itself (timeout).
-Uint8List syncFailedControl() =>
-    RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
+Uint8List syncFailedControl() => RustLib.instance.api.crateApiSyncmarkSyncFailedControl();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>
 abstract class SyncMarkApp implements RustOpaqueInterface {
@@ -105,9 +97,12 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// End the reading session (the lock-screen controller goes away). Nothing recorded is lost.
   BookmarkView endSession();
 
+  /// "Move bookmark to page N": the ebook is ahead, so put the on-screen bookmark on the
+  /// ebook's page. Not reading time, and nothing is sent (BookOrbit already has it).
+  BookmarkView followEbook();
+
   /// Load the state file at `path`, or start fresh if it does not exist.
-  static SyncMarkApp open({required String path}) =>
-      RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
+  static SyncMarkApp open({required String path}) => RustLib.instance.api.crateApiSyncmarkSyncMarkAppOpen(path: path);
 
   /// Remember the bonded bookmark. `id` is the BLE plugin's identifier (iOS: CoreBluetooth
   /// UUID, Android: MAC address). Pages then come from the hardware.
@@ -134,14 +129,33 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
     required int maxAgeSeconds,
   });
 
-  /// Where BookOrbit has the current slot's book (ebook/audiobook), as a print page.
-  Future<int?> remotePage({required Connection connection});
+  /// Check where BookOrbit has the books: the current slot's, or every slot's with
+  /// `all_slots`. Books checked less than `max_age_seconds` ago are skipped (`0` always
+  /// asks). Network errors do not fail the call: the view's `problem` says what went wrong,
+  /// and the last known positions stay.
+  Future<BookmarkView> refreshRemote({
+    required Connection connection,
+    required int maxAgeSeconds,
+    required bool allSlots,
+  });
+
+  /// Keep an ebook's table of contents (from [`fetch_outline`]) to name the chapter the ebook
+  /// is in. Only books in a slot (and this one) are kept.
+  void rememberOutline({required String document, required List<OutlineItem> entries});
+
+  /// For the paired bookmark, after the titles: where the ebook is for every slot, as a
+  /// RemotePage control message (page 0 when unknown or the slot is empty).
+  List<Uint8List> remotePageControls();
 
   /// Remove the checkpoint on `paper_page` from the current slot's book.
   BookmarkView removeCheckpoint({required int paperPage});
 
   /// Show `slot` (0-3) on the bookmark.
   BookmarkView selectSlot({required int slot});
+
+  /// "Send page": queue the current paper page for BookOrbit even if it was sent before, e.g.
+  /// to move the ebook back to the paper book on purpose. Sync afterwards.
+  BookmarkView sendPage();
 
   /// Set the current page directly ("Go to page", typed in the app or on the lock screen).
   /// The jump is not counted as reading time, but the page is queued as progress for the
@@ -157,6 +171,12 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
 
   /// Send queued reading time and progress to BookOrbit. Button presses keep working while
   /// this runs; anything not sent stays queued.
+  ///
+  /// Furthest wins: before a queued page is pushed, BookOrbit's position for the book is
+  /// read, and the page is dropped (not sent) when another device already has the ebook
+  /// further on ([`SyncResult::held_back`]); the view then shows the ebook ahead. Afterwards
+  /// the slots' books not checked for a minute are checked too, so the view says where the
+  /// ebook is now.
   Future<SyncResult> syncNow({required Connection connection});
 
   /// Forget the paired bookmark (the OS bond is removed by the Dart side). The on-screen
@@ -265,6 +285,15 @@ class BookmarkView {
   /// [`SyncMarkApp::start_session`]).
   final SessionView? session;
 
+  /// The current slot's book against the ebook (the same as `slots[slot].ebook`).
+  final EbookView ebook;
+
+  /// Set while the last attempt to reach BookOrbit failed; cleared once it answers again.
+  final SyncProblem? problem;
+
+  /// When BookOrbit last answered (Unix seconds).
+  final PlatformInt64? lastContact;
+
   const BookmarkView({
     required this.slot,
     required this.slots,
@@ -279,6 +308,9 @@ class BookmarkView {
     required this.usePhoneAsBookmark,
     this.device,
     this.session,
+    required this.ebook,
+    this.problem,
+    this.lastContact,
   });
 
   @override
@@ -295,7 +327,10 @@ class BookmarkView {
       hardwareSource.hashCode ^
       usePhoneAsBookmark.hashCode ^
       device.hashCode ^
-      session.hashCode;
+      session.hashCode ^
+      ebook.hashCode ^
+      problem.hashCode ^
+      lastContact.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -314,7 +349,10 @@ class BookmarkView {
           hardwareSource == other.hardwareSource &&
           usePhoneAsBookmark == other.usePhoneAsBookmark &&
           device == other.device &&
-          session == other.session;
+          session == other.session &&
+          ebook == other.ebook &&
+          problem == other.problem &&
+          lastContact == other.lastContact;
 }
 
 enum Button { up, down, nextSlot }
@@ -343,12 +381,7 @@ class CatalogEntry {
 
   @override
   int get hashCode =>
-      id.hashCode ^
-      title.hashCode ^
-      authors.hashCode ^
-      formats.hashCode ^
-      document.hashCode ^
-      downloadUrl.hashCode;
+      id.hashCode ^ title.hashCode ^ authors.hashCode ^ formats.hashCode ^ document.hashCode ^ downloadUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -395,10 +428,7 @@ class Checkpoint {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is Checkpoint &&
-          runtimeType == other.runtimeType &&
-          paperPage == other.paperPage &&
-          ebook == other.ebook;
+      other is Checkpoint && runtimeType == other.runtimeType && paperPage == other.paperPage && ebook == other.ebook;
 }
 
 /// How to reach BookOrbit with the KOReader sync login.
@@ -413,19 +443,10 @@ class Connection {
   /// Shown in BookOrbit's device list, e.g. "iPhone".
   final String deviceModel;
 
-  const Connection({
-    required this.serverUrl,
-    required this.username,
-    required this.key,
-    required this.deviceModel,
-  });
+  const Connection({required this.serverUrl, required this.username, required this.key, required this.deviceModel});
 
   @override
-  int get hashCode =>
-      serverUrl.hashCode ^
-      username.hashCode ^
-      key.hashCode ^
-      deviceModel.hashCode;
+  int get hashCode => serverUrl.hashCode ^ username.hashCode ^ key.hashCode ^ deviceModel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -448,16 +469,10 @@ class DeviceView {
   final PlatformInt64? lastSync;
   final HardwareStatus? status;
 
-  const DeviceView({
-    required this.id,
-    required this.name,
-    this.lastSync,
-    this.status,
-  });
+  const DeviceView({required this.id, required this.name, this.lastSync, this.status});
 
   @override
-  int get hashCode =>
-      id.hashCode ^ name.hashCode ^ lastSync.hashCode ^ status.hashCode;
+  int get hashCode => id.hashCode ^ name.hashCode ^ lastSync.hashCode ^ status.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -477,15 +492,10 @@ class EbookOutline {
   final int suggestedFirst;
   final int suggestedLast;
 
-  const EbookOutline({
-    required this.entries,
-    required this.suggestedFirst,
-    required this.suggestedLast,
-  });
+  const EbookOutline({required this.entries, required this.suggestedFirst, required this.suggestedLast});
 
   @override
-  int get hashCode =>
-      entries.hashCode ^ suggestedFirst.hashCode ^ suggestedLast.hashCode;
+  int get hashCode => entries.hashCode ^ suggestedFirst.hashCode ^ suggestedLast.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -495,6 +505,93 @@ class EbookOutline {
           entries == other.entries &&
           suggestedFirst == other.suggestedFirst &&
           suggestedLast == other.suggestedLast;
+}
+
+/// How the paper page and the ebook (BookOrbit's position) compare. The rules are in
+/// `app/rust/src/remote.rs`.
+enum EbookState {
+  noBook,
+
+  /// Not checked with BookOrbit yet (e.g. offline since the book was added).
+  notChecked,
+
+  /// BookOrbit has the book at the paper page (or one page from it).
+  inSync,
+
+  /// The paper page is not in BookOrbit yet: [`EbookView::queued`] says whether it waits to be
+  /// sent; otherwise [`SyncMarkApp::send_page`] queues it.
+  paperAhead,
+
+  /// Another device (ebook reader, audiobook) is further on; see [`SyncMarkApp::follow_ebook`].
+  ebookAhead,
+}
+
+/// Where BookOrbit has a slot's book, as last checked; shown at once, also offline.
+class EbookView {
+  final EbookState state;
+
+  /// The ebook's position as a paper page; `None` when unknown or BookOrbit has none yet.
+  final int? page;
+
+  /// `page` minus the paper page: how far ahead (positive) or behind the ebook is.
+  final int pagesApart;
+
+  /// The ebook's position, 0-1.
+  final double? percentage;
+
+  /// The ebook chapter at that position, when its table of contents is known.
+  final String? chapter;
+
+  /// The device that put the ebook there, when it was not this phone (e.g. "KOReader").
+  final String? device;
+
+  /// When BookOrbit got that position (Unix seconds), if it says.
+  final PlatformInt64? movedAt;
+
+  /// When the phone last confirmed the position with BookOrbit (Unix seconds).
+  final PlatformInt64? checkedAt;
+
+  /// The paper page is queued to go to BookOrbit with the next sync.
+  final bool queued;
+
+  const EbookView({
+    required this.state,
+    this.page,
+    required this.pagesApart,
+    this.percentage,
+    this.chapter,
+    this.device,
+    this.movedAt,
+    this.checkedAt,
+    required this.queued,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      page.hashCode ^
+      pagesApart.hashCode ^
+      percentage.hashCode ^
+      chapter.hashCode ^
+      device.hashCode ^
+      movedAt.hashCode ^
+      checkedAt.hashCode ^
+      queued.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EbookView &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          page == other.page &&
+          pagesApart == other.pagesApart &&
+          percentage == other.percentage &&
+          chapter == other.chapter &&
+          device == other.device &&
+          movedAt == other.movedAt &&
+          checkedAt == other.checkedAt &&
+          queued == other.queued;
 }
 
 /// What to do after feeding one BLE notification to [`SyncMarkApp::receive_frame`].
@@ -514,16 +611,10 @@ class FrameOutcome {
   /// Why the sync failed (`control` is then SyncFailed).
   final String? error;
 
-  const FrameOutcome({
-    this.control,
-    required this.titles,
-    this.summary,
-    this.error,
-  });
+  const FrameOutcome({this.control, required this.titles, this.summary, this.error});
 
   @override
-  int get hashCode =>
-      control.hashCode ^ titles.hashCode ^ summary.hashCode ^ error.hashCode;
+  int get hashCode => control.hashCode ^ titles.hashCode ^ summary.hashCode ^ error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -640,16 +731,10 @@ class OutlineItem {
   final double start;
   final double end;
 
-  const OutlineItem({
-    required this.title,
-    required this.depth,
-    required this.start,
-    required this.end,
-  });
+  const OutlineItem({required this.title, required this.depth, required this.start, required this.end});
 
   @override
-  int get hashCode =>
-      title.hashCode ^ depth.hashCode ^ start.hashCode ^ end.hashCode;
+  int get hashCode => title.hashCode ^ depth.hashCode ^ start.hashCode ^ end.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -684,11 +769,7 @@ class SessionView {
   });
 
   @override
-  int get hashCode =>
-      startedAt.hashCode ^
-      pageStartedAt.hashCode ^
-      lastActivity.hashCode ^
-      endsAt.hashCode;
+  int get hashCode => startedAt.hashCode ^ pageStartedAt.hashCode ^ lastActivity.hashCode ^ endsAt.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -769,21 +850,14 @@ class SlotSummary {
   /// Share of the book read, 0-1, when a book is assigned.
   final double? percentage;
 
-  const SlotSummary({
-    this.title,
-    this.document,
-    this.bookId,
-    required this.page,
-    this.percentage,
-  });
+  /// How the slot's paper page compares with the ebook in BookOrbit.
+  final EbookView ebook;
+
+  const SlotSummary({this.title, this.document, this.bookId, required this.page, this.percentage, required this.ebook});
 
   @override
   int get hashCode =>
-      title.hashCode ^
-      document.hashCode ^
-      bookId.hashCode ^
-      page.hashCode ^
-      percentage.hashCode;
+      title.hashCode ^ document.hashCode ^ bookId.hashCode ^ page.hashCode ^ percentage.hashCode ^ ebook.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -794,7 +868,8 @@ class SlotSummary {
           document == other.document &&
           bookId == other.bookId &&
           page == other.page &&
-          percentage == other.percentage;
+          percentage == other.percentage &&
+          ebook == other.ebook;
 }
 
 /// Where the story is in the paper copy (pages) and in the ebook (from an [`EbookOutline`]).
@@ -812,11 +887,7 @@ class StorySetup {
   });
 
   @override
-  int get hashCode =>
-      paperFirst.hashCode ^
-      paperLast.hashCode ^
-      ebookStart.hashCode ^
-      ebookEnd.hashCode;
+  int get hashCode => paperFirst.hashCode ^ paperLast.hashCode ^ ebookStart.hashCode ^ ebookEnd.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -827,6 +898,31 @@ class StorySetup {
           paperLast == other.paperLast &&
           ebookStart == other.ebookStart &&
           ebookEnd == other.ebookEnd;
+}
+
+/// The last attempt to reach BookOrbit failed.
+class SyncProblem {
+  final String message;
+
+  /// Likely to clear by itself (offline, server busy); otherwise the login or setup needs a look.
+  final bool retryable;
+
+  /// Unix seconds.
+  final PlatformInt64 at;
+
+  const SyncProblem({required this.message, required this.retryable, required this.at});
+
+  @override
+  int get hashCode => message.hashCode ^ retryable.hashCode ^ at.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncProblem &&
+          runtimeType == other.runtimeType &&
+          message == other.message &&
+          retryable == other.retryable &&
+          at == other.at;
 }
 
 class SyncResult {
@@ -840,12 +936,16 @@ class SyncResult {
   /// Whether the error is likely to clear by itself (offline, server busy).
   final bool retryable;
 
+  /// Queued paper pages not sent because the ebook was already further on (furthest wins).
+  final int heldBack;
+
   const SyncResult({
     required this.statsSent,
     required this.progressSent,
     required this.unmatched,
     this.error,
     required this.retryable,
+    required this.heldBack,
   });
 
   @override
@@ -854,7 +954,8 @@ class SyncResult {
       progressSent.hashCode ^
       unmatched.hashCode ^
       error.hashCode ^
-      retryable.hashCode;
+      retryable.hashCode ^
+      heldBack.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -865,5 +966,6 @@ class SyncResult {
           progressSent == other.progressSent &&
           unmatched == other.unmatched &&
           error == other.error &&
-          retryable == other.retryable;
+          retryable == other.retryable &&
+          heldBack == other.heldBack;
 }

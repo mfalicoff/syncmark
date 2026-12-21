@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 549231819;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 728350351;
 
 // Section: executor
 
@@ -349,6 +349,41 @@ fn wire__crate__api__syncmark__SyncMarkApp_end_session_impl(
         },
     )
 }
+fn wire__crate__api__syncmark__SyncMarkApp_follow_ebook_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SyncMarkApp_follow_ebook",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = crate::api::syncmark::SyncMarkApp::follow_ebook(&*api_that_guard)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__syncmark__SyncMarkApp_open_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -563,7 +598,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_refresh_cover_impl(
         },
     )
 }
-fn wire__crate__api__syncmark__SyncMarkApp_remote_page_impl(
+fn wire__crate__api__syncmark__SyncMarkApp_refresh_remote_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -571,7 +606,7 @@ fn wire__crate__api__syncmark__SyncMarkApp_remote_page_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "SyncMarkApp_remote_page",
+            debug_name: "SyncMarkApp_refresh_remote",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -581,6 +616,8 @@ fn wire__crate__api__syncmark__SyncMarkApp_remote_page_impl(
             let api_that =
                 <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
             let api_connection = <crate::api::syncmark::Connection>::sse_decode(&mut deserializer);
+            let api_max_age_seconds = <u32>::sse_decode(&mut deserializer);
+            let api_all_slots = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
@@ -595,10 +632,87 @@ fn wire__crate__api__syncmark__SyncMarkApp_remote_page_impl(
                         }
                     }
                     let api_that_guard = api_that_guard.unwrap();
-                    let output_ok = crate::api::syncmark::SyncMarkApp::remote_page(&*api_that_guard, api_connection)?;
+                    let output_ok = crate::api::syncmark::SyncMarkApp::refresh_remote(
+                        &*api_that_guard,
+                        api_connection,
+                        api_max_age_seconds,
+                        api_all_slots,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__syncmark__SyncMarkApp_remember_outline_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SyncMarkApp_remember_outline",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
+            let api_document = <String>::sse_decode(&mut deserializer);
+            let api_entries = <Vec<crate::api::syncmark::OutlineItem>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = crate::api::syncmark::SyncMarkApp::remember_outline(&*api_that_guard, api_document, api_entries)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__syncmark__SyncMarkApp_remote_page_controls_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SyncMarkApp_remote_page_controls",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::syncmark::SyncMarkApp::remote_page_controls(&*api_that_guard))?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -669,6 +783,41 @@ fn wire__crate__api__syncmark__SyncMarkApp_select_slot_impl(
                 }
                 let api_that_guard = api_that_guard.unwrap();
                 let output_ok = crate::api::syncmark::SyncMarkApp::select_slot(&*api_that_guard, api_slot)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__syncmark__SyncMarkApp_send_page_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SyncMarkApp_send_page",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = crate::api::syncmark::SyncMarkApp::send_page(&*api_that_guard)?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -1091,10 +1240,17 @@ fn wire__crate__api__syncmark__preview_percentage_impl(
             let api_story = <Option<crate::api::syncmark::StorySetup>>::sse_decode(&mut deserializer);
             let api_checkpoints = <Vec<crate::api::syncmark::Checkpoint>>::sse_decode(&mut deserializer);
             let api_page = <u16>::sse_decode(&mut deserializer);
+            let api_download_url = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
-                let output_ok =
-                    crate::api::syncmark::preview_percentage(api_total_pages, api_page_offset, api_story, api_checkpoints, api_page)?;
+                let output_ok = crate::api::syncmark::preview_percentage(
+                    api_total_pages,
+                    api_page_offset,
+                    api_story,
+                    api_checkpoints,
+                    api_page,
+                    api_download_url,
+                )?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -1201,6 +1357,9 @@ impl SseDecode for crate::api::syncmark::BookmarkView {
         let mut var_usePhoneAsBookmark = <bool>::sse_decode(deserializer);
         let mut var_device = <Option<crate::api::syncmark::DeviceView>>::sse_decode(deserializer);
         let mut var_session = <Option<crate::api::syncmark::SessionView>>::sse_decode(deserializer);
+        let mut var_ebook = <crate::api::syncmark::EbookView>::sse_decode(deserializer);
+        let mut var_problem = <Option<crate::api::syncmark::SyncProblem>>::sse_decode(deserializer);
+        let mut var_lastContact = <Option<i64>>::sse_decode(deserializer);
         return crate::api::syncmark::BookmarkView {
             slot: var_slot,
             slots: var_slots,
@@ -1215,6 +1374,9 @@ impl SseDecode for crate::api::syncmark::BookmarkView {
             use_phone_as_bookmark: var_usePhoneAsBookmark,
             device: var_device,
             session: var_session,
+            ebook: var_ebook,
+            problem: var_problem,
+            last_contact: var_lastContact,
         };
     }
 }
@@ -1314,6 +1476,47 @@ impl SseDecode for crate::api::syncmark::EbookOutline {
             entries: var_entries,
             suggested_first: var_suggestedFirst,
             suggested_last: var_suggestedLast,
+        };
+    }
+}
+
+impl SseDecode for crate::api::syncmark::EbookState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::syncmark::EbookState::NoBook,
+            1 => crate::api::syncmark::EbookState::NotChecked,
+            2 => crate::api::syncmark::EbookState::InSync,
+            3 => crate::api::syncmark::EbookState::PaperAhead,
+            4 => crate::api::syncmark::EbookState::EbookAhead,
+            _ => unreachable!("Invalid variant for EbookState: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::syncmark::EbookView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_state = <crate::api::syncmark::EbookState>::sse_decode(deserializer);
+        let mut var_page = <Option<u16>>::sse_decode(deserializer);
+        let mut var_pagesApart = <i32>::sse_decode(deserializer);
+        let mut var_percentage = <Option<f64>>::sse_decode(deserializer);
+        let mut var_chapter = <Option<String>>::sse_decode(deserializer);
+        let mut var_device = <Option<String>>::sse_decode(deserializer);
+        let mut var_movedAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_checkedAt = <Option<i64>>::sse_decode(deserializer);
+        let mut var_queued = <bool>::sse_decode(deserializer);
+        return crate::api::syncmark::EbookView {
+            state: var_state,
+            page: var_page,
+            pages_apart: var_pagesApart,
+            percentage: var_percentage,
+            chapter: var_chapter,
+            device: var_device,
+            moved_at: var_movedAt,
+            checked_at: var_checkedAt,
+            queued: var_queued,
         };
     }
 }
@@ -1617,6 +1820,17 @@ impl SseDecode for Option<crate::api::syncmark::StorySetup> {
     }
 }
 
+impl SseDecode for Option<crate::api::syncmark::SyncProblem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::syncmark::SyncProblem>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1698,12 +1912,14 @@ impl SseDecode for crate::api::syncmark::SlotSummary {
         let mut var_bookId = <Option<i64>>::sse_decode(deserializer);
         let mut var_page = <u16>::sse_decode(deserializer);
         let mut var_percentage = <Option<f64>>::sse_decode(deserializer);
+        let mut var_ebook = <crate::api::syncmark::EbookView>::sse_decode(deserializer);
         return crate::api::syncmark::SlotSummary {
             title: var_title,
             document: var_document,
             book_id: var_bookId,
             page: var_page,
             percentage: var_percentage,
+            ebook: var_ebook,
         };
     }
 }
@@ -1724,6 +1940,16 @@ impl SseDecode for crate::api::syncmark::StorySetup {
     }
 }
 
+impl SseDecode for crate::api::syncmark::SyncProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_message = <String>::sse_decode(deserializer);
+        let mut var_retryable = <bool>::sse_decode(deserializer);
+        let mut var_at = <i64>::sse_decode(deserializer);
+        return crate::api::syncmark::SyncProblem { message: var_message, retryable: var_retryable, at: var_at };
+    }
+}
+
 impl SseDecode for crate::api::syncmark::SyncResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1732,12 +1958,14 @@ impl SseDecode for crate::api::syncmark::SyncResult {
         let mut var_unmatched = <Vec<String>>::sse_decode(deserializer);
         let mut var_error = <Option<String>>::sse_decode(deserializer);
         let mut var_retryable = <bool>::sse_decode(deserializer);
+        let mut var_heldBack = <u32>::sse_decode(deserializer);
         return crate::api::syncmark::SyncResult {
             stats_sent: var_statsSent,
             progress_sent: var_progressSent,
             unmatched: var_unmatched,
             error: var_error,
             retryable: var_retryable,
+            held_back: var_heldBack,
         };
     }
 }
@@ -1784,13 +2012,13 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        14 => wire__crate__api__syncmark__SyncMarkApp_refresh_cover_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__syncmark__SyncMarkApp_remote_page_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__syncmark__SyncMarkApp_sync_now_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__syncmark__check_connection_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__syncmark__fetch_catalog_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__syncmark__fetch_outline_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__syncmark__SyncMarkApp_refresh_cover_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__syncmark__SyncMarkApp_refresh_remote_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__syncmark__SyncMarkApp_sync_now_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__syncmark__check_connection_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__syncmark__fetch_catalog_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__syncmark__fetch_outline_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1811,22 +2039,26 @@ fn pde_ffi_dispatcher_sync_impl(
         6 => wire__crate__api__syncmark__SyncMarkApp_cover_path_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__syncmark__SyncMarkApp_device_id_impl(ptr, rust_vec_len, data_len),
         8 => wire__crate__api__syncmark__SyncMarkApp_end_session_impl(ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__syncmark__SyncMarkApp_open_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__syncmark__SyncMarkApp_pair_device_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__syncmark__SyncMarkApp_press_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__syncmark__SyncMarkApp_receive_frame_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__syncmark__SyncMarkApp_remove_checkpoint_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__syncmark__SyncMarkApp_select_slot_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__syncmark__SyncMarkApp_set_page_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__syncmark__SyncMarkApp_set_use_phone_as_bookmark_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__syncmark__SyncMarkApp_start_session_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__syncmark__SyncMarkApp_unpair_device_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__syncmark__SyncMarkApp_update_book_settings_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__syncmark__SyncMarkApp_view_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__syncmark__credential_key_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__syncmark__preview_percentage_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__syncmark__SyncMarkApp_follow_ebook_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__syncmark__SyncMarkApp_open_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__syncmark__SyncMarkApp_pair_device_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__syncmark__SyncMarkApp_press_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__syncmark__SyncMarkApp_receive_frame_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__syncmark__SyncMarkApp_remember_outline_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__syncmark__SyncMarkApp_remote_page_controls_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__syncmark__SyncMarkApp_remove_checkpoint_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__syncmark__SyncMarkApp_select_slot_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__syncmark__SyncMarkApp_send_page_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__syncmark__SyncMarkApp_set_page_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__syncmark__SyncMarkApp_set_use_phone_as_bookmark_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__syncmark__SyncMarkApp_start_session_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__syncmark__SyncMarkApp_unpair_device_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__syncmark__SyncMarkApp_update_book_settings_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__syncmark__SyncMarkApp_view_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__syncmark__credential_key_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__syncmark__preview_percentage_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1886,6 +2118,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::BookmarkView {
             self.use_phone_as_bookmark.into_into_dart().into_dart(),
             self.device.into_into_dart().into_dart(),
             self.session.into_into_dart().into_dart(),
+            self.ebook.into_into_dart().into_dart(),
+            self.problem.into_into_dart().into_dart(),
+            self.last_contact.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2007,6 +2242,48 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::EbookOutline {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::EbookOutline {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::EbookOutline> for crate::api::syncmark::EbookOutline {
     fn into_into_dart(self) -> crate::api::syncmark::EbookOutline {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::EbookState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::NoBook => 0.into_dart(),
+            Self::NotChecked => 1.into_dart(),
+            Self::InSync => 2.into_dart(),
+            Self::PaperAhead => 3.into_dart(),
+            Self::EbookAhead => 4.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::EbookState {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::EbookState> for crate::api::syncmark::EbookState {
+    fn into_into_dart(self) -> crate::api::syncmark::EbookState {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::EbookView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.state.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.pages_apart.into_into_dart().into_dart(),
+            self.percentage.into_into_dart().into_dart(),
+            self.chapter.into_into_dart().into_dart(),
+            self.device.into_into_dart().into_dart(),
+            self.moved_at.into_into_dart().into_dart(),
+            self.checked_at.into_into_dart().into_dart(),
+            self.queued.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::EbookView {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::EbookView> for crate::api::syncmark::EbookView {
+    fn into_into_dart(self) -> crate::api::syncmark::EbookView {
         self
     }
 }
@@ -2136,6 +2413,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SlotSummary {
             self.book_id.into_into_dart().into_dart(),
             self.page.into_into_dart().into_dart(),
             self.percentage.into_into_dart().into_dart(),
+            self.ebook.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2165,6 +2443,19 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::StorySetup> for cra
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SyncProblem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.message.into_into_dart().into_dart(), self.retryable.into_into_dart().into_dart(), self.at.into_into_dart().into_dart()]
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::syncmark::SyncProblem {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::syncmark::SyncProblem> for crate::api::syncmark::SyncProblem {
+    fn into_into_dart(self) -> crate::api::syncmark::SyncProblem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SyncResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2173,6 +2464,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::SyncResult {
             self.unmatched.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
             self.retryable.into_into_dart().into_dart(),
+            self.held_back.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2247,6 +2539,9 @@ impl SseEncode for crate::api::syncmark::BookmarkView {
         <bool>::sse_encode(self.use_phone_as_bookmark, serializer);
         <Option<crate::api::syncmark::DeviceView>>::sse_encode(self.device, serializer);
         <Option<crate::api::syncmark::SessionView>>::sse_encode(self.session, serializer);
+        <crate::api::syncmark::EbookView>::sse_encode(self.ebook, serializer);
+        <Option<crate::api::syncmark::SyncProblem>>::sse_encode(self.problem, serializer);
+        <Option<i64>>::sse_encode(self.last_contact, serializer);
     }
 }
 
@@ -2328,6 +2623,40 @@ impl SseEncode for crate::api::syncmark::EbookOutline {
         <Vec<crate::api::syncmark::OutlineItem>>::sse_encode(self.entries, serializer);
         <u32>::sse_encode(self.suggested_first, serializer);
         <u32>::sse_encode(self.suggested_last, serializer);
+    }
+}
+
+impl SseEncode for crate::api::syncmark::EbookState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::syncmark::EbookState::NoBook => 0,
+                crate::api::syncmark::EbookState::NotChecked => 1,
+                crate::api::syncmark::EbookState::InSync => 2,
+                crate::api::syncmark::EbookState::PaperAhead => 3,
+                crate::api::syncmark::EbookState::EbookAhead => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::syncmark::EbookView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::syncmark::EbookState>::sse_encode(self.state, serializer);
+        <Option<u16>>::sse_encode(self.page, serializer);
+        <i32>::sse_encode(self.pages_apart, serializer);
+        <Option<f64>>::sse_encode(self.percentage, serializer);
+        <Option<String>>::sse_encode(self.chapter, serializer);
+        <Option<String>>::sse_encode(self.device, serializer);
+        <Option<i64>>::sse_encode(self.moved_at, serializer);
+        <Option<i64>>::sse_encode(self.checked_at, serializer);
+        <bool>::sse_encode(self.queued, serializer);
     }
 }
 
@@ -2584,6 +2913,16 @@ impl SseEncode for Option<crate::api::syncmark::StorySetup> {
     }
 }
 
+impl SseEncode for Option<crate::api::syncmark::SyncProblem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::syncmark::SyncProblem>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2646,6 +2985,7 @@ impl SseEncode for crate::api::syncmark::SlotSummary {
         <Option<i64>>::sse_encode(self.book_id, serializer);
         <u16>::sse_encode(self.page, serializer);
         <Option<f64>>::sse_encode(self.percentage, serializer);
+        <crate::api::syncmark::EbookView>::sse_encode(self.ebook, serializer);
     }
 }
 
@@ -2659,6 +2999,15 @@ impl SseEncode for crate::api::syncmark::StorySetup {
     }
 }
 
+impl SseEncode for crate::api::syncmark::SyncProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.message, serializer);
+        <bool>::sse_encode(self.retryable, serializer);
+        <i64>::sse_encode(self.at, serializer);
+    }
+}
+
 impl SseEncode for crate::api::syncmark::SyncResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2667,6 +3016,7 @@ impl SseEncode for crate::api::syncmark::SyncResult {
         <Vec<String>>::sse_encode(self.unmatched, serializer);
         <Option<String>>::sse_encode(self.error, serializer);
         <bool>::sse_encode(self.retryable, serializer);
+        <u32>::sse_encode(self.held_back, serializer);
     }
 }
 

@@ -17,6 +17,45 @@ current page and the chapter the mapping puts it in. Saving keeps the page and t
 history, and syncs the corrected position. Books added before the download link was kept can find
 their ebook in the library again, or take checkpoints as a percentage of the ebook.
 
+**Paper and ebook**: under the progress bar a card always says how the paper page stands
+against the ebook in BookOrbit, per slot too (a dot on each slot: lime in sync, orange page to
+send, violet ebook further on). The rules are in `rust/src/remote.rs`; the last known position
+is saved in the state file, so the card shows at once and offline.
+
+| Card | When |
+|---|---|
+| In sync with the ebook · page, %, chapter, when checked | BookOrbit has the book on the paper page (one page either way counts) |
+| Ebook is now on page N | for a few seconds after a sync put it there |
+| Page N not sent yet | the page is queued (not synced yet, or BookOrbit is out of reach: it says so) |
+| Ebook is behind, on page N · Send | another device left the ebook behind the paper page and nothing is queued; **Send** pushes the paper page |
+| Ebook is at page N · K pages ahead · device, when · **Move bookmark to page N** | another device (KOReader, BookOrbit's reader, an audiobook) is at least 2 pages further on; with a SyncMark: "Turn your SyncMark to page N" |
+| Can't reach BookOrbit / BookOrbit refused the sync | never checked while offline, or the login is refused |
+
+- **Our own position**: BookOrbit returns the `device_id` that saved a position (this install's
+  id for ours), and keeps the percentage as a 32-bit float (0.43666666… comes back as
+  0.43666667). A position this phone pushed is recognised by its device id, or by matching the
+  percentage it pushed within 1e-5, and turned back into the exact paper page it was pushed for;
+  it is never re-derived from the percentage, so it cannot come back as "ebook ahead by 1".
+- **Furthest wins**: before a queued page is pushed, the book's position is read; if another
+  device has the ebook at least 2 pages further on, the page is not pushed (the reading time
+  still is) and the card offers to move the bookmark there. Nothing moves the ebook backwards
+  without the reader: reading on past it on paper, or **Send** on the card. If the position cannot
+  be read, nothing is pushed.
+- **When it is checked**: on opening the app and coming back to it, when a reading session
+  starts, on changing slot (each at most once a minute per book), and always on Sync, pull to
+  refresh and More > Check the ebook now. A sync also checks the slots' other books not checked
+  in the last minute.
+- **The hardware bookmark**: after a hardware sync is saved, and before the bookmark gets its
+  answer (it waits 30 s), the app syncs with BookOrbit (at most 8 s), so the pages just read are
+  checked against the ebook, then writes one `RemotePage` per slot (the ebook's position as a
+  paper page, 0 when unknown) after the titles and before the Ack. Offline, the last known
+  positions go.
+- **Lock screen**: the Android notification and the iOS Live Activity show the same one line
+  ("In sync with the ebook", "Ebook ahead at p. 143", "Page not sent yet"); on Android 16 the
+  ebook's place is a violet point on the progress bar.
+- The chapter name comes from the ebook's table of contents, kept when the book is set up or
+  its sync adjusted.
+
 **Covers** come from BookOrbit's catalog thumbnails (`lib/covers.dart`, cache in
 `rust/src/covers.rs`): cached in the app support directory under `covers/` by BookOrbit book id,
 shown at once, and revalidated in the background with the ETag at most once a day per book (an
