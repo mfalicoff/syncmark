@@ -172,10 +172,21 @@ pub fn layout(epub: &[u8]) -> Result<TextLayout, EpubError> {
     let mut files = Vec::with_capacity(book.docs.len());
     let mut ids = Vec::with_capacity(book.docs.len());
     let mut char_starts = Vec::with_capacity(book.docs.len());
+    // A non-linear document (a pop-up note) is outside the reading order, as in foliate-js.
+    let mut texts: Vec<DocText> =
+        book.docs.iter().map(|doc| if doc.size > 0 { parse_text(&doc.raw, MIN_MARK_GAP) } else { DocText::default() }).collect();
+    // A document that could not be read to its end would undercount every page after it:
+    // estimate its text from its size, at the rest of the book's characters per byte.
+    let (read_chars, read_bytes) =
+        texts.iter().zip(&book.docs).filter(|(t, _)| t.complete).fold((0u64, 0usize), |(c, b), (t, d)| (c + t.chars, b + d.size));
+    let per_byte = if read_bytes > 0 && read_chars > 0 { read_chars as f64 / read_bytes as f64 } else { DEFAULT_CHARS_PER_BYTE };
+    for (text, doc) in texts.iter_mut().zip(&book.docs) {
+        if !text.complete {
+            text.chars = text.chars.max((doc.size as f64 * per_byte).round() as u64);
+        }
+    }
     let mut acc = 0u64;
-    for (doc, start) in book.docs.iter().zip(&starts) {
-        // A non-linear document (a pop-up note) is outside the reading order, as in foliate-js.
-        let text = if doc.size > 0 { parse_text(&doc.raw, MIN_MARK_GAP) } else { DocText::default() };
+    for ((doc, start), text) in book.docs.iter().zip(&starts).zip(texts) {
         let (base, marks) = compact(text.marks);
         char_starts.push(acc);
         acc += text.chars;
@@ -225,6 +236,8 @@ fn compact(marks: Vec<(String, u64)>) -> (String, Vec<(String, u64)>) {
 
 #[derive(Default)]
 struct DocText {
+    /// Whether the document was read to its end (if not, `chars` counts only what was read).
+    complete: bool,
     chars: u64,
     /// (element path from `body`, crengine style; characters before it)
     marks: Vec<(String, u64)>,
@@ -237,6 +250,12 @@ const INLINE: &[&str] = &[
     "a", "abbr", "b", "bdi", "bdo", "big", "br", "cite", "code", "del", "dfn", "em", "font", "i", "img", "ins", "kbd", "mark", "q", "rp",
     "rt", "ruby", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",
 ];
+
+/// Characters per byte of XHTML when no document of the book could be read (typical of ebooks).
+const DEFAULT_CHARS_PER_BYTE: f64 = 0.6;
+
+/// HTML elements that never have content, so `<br>` needs no `</br>`.
+const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 
 /// Paragraphs closer together than this share a mark (keeps the saved layout small).
 const MIN_MARK_GAP: u64 = 120;
@@ -259,14 +278,37 @@ fn parse_text(xml: &str, min_mark_gap: u64) -> DocText {
     let mut runs: Vec<(usize, u64)> = Vec::new(); // (block element, characters before)
     let (mut space_pending, mut after_space) = (false, true);
 
+    // Ebooks are not always well-formed XHTML: unclosed <br>, bare &, mismatched end tags.
     let mut reader = Reader::from_str(xml);
+    let config = reader.config_mut();
+    config.check_end_names = false;
+    config.allow_dangling_amp = true;
+    config.allow_unmatched_ends = true;
+    let (mut errors, mut last_error_at) = (0, None);
     loop {
         let event = match reader.read_event() {
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => {
+                out.complete = true;
+                break;
+            }
             Ok(e) => e,
+            Err(_) => {
+                // Skip past what could not be parsed, unless the reader is stuck.
+                let at = reader.buffer_position();
+                errors += 1;
+                if at as usize >= xml.len() || errors > 100 || last_error_at == Some(at) {
+                    // Complete only if what could not be read is a scrap at the very end (an
+                    // unclosed comment or tag earlier on swallows the rest of the text).
+                    out.complete = at as usize >= xml.len() && xml.len() - (reader.error_position() as usize).min(xml.len()) < 200;
+                    break;
+                }
+                last_error_at = Some(at);
+                continue;
+            }
         };
         let in_body = body_level.is_some_and(|l| stack.len() >= l);
-        let empty = matches!(event, Event::Empty(_));
+        let void = matches!(&event, Event::Start(e) if VOID.contains(&e.local_name().as_ref().to_ascii_lowercase().as_str()));
+        let empty = matches!(event, Event::Empty(_)) || void;
         match event {
             Event::Start(e) | Event::Empty(e) => {
                 let name = e.local_name().as_ref().to_ascii_lowercase();
@@ -292,17 +334,24 @@ fn parse_text(xml: &str, min_mark_gap: u64) -> DocText {
                     }
                 }
             }
-            Event::End(_) => {
-                if body_level == Some(stack.len()) {
-                    body_level = Some(usize::MAX);
+            Event::End(e) => {
+                // Close the nearest open element of that name (and any left open inside it);
+                // an end tag nothing matches (</br>, a stray </p>) is ignored.
+                let name = e.local_name().as_ref().to_ascii_lowercase();
+                if let Some(at) = stack.iter().rposition(|&i| els[i].name == name) {
+                    if body_level.is_some_and(|l| l > at) && body_level != Some(usize::MAX) {
+                        body_level = Some(usize::MAX);
+                    }
+                    stack.truncate(at);
                 }
-                stack.pop();
             }
             Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) if in_body => {
                 let visible: Vec<bool> = match &event {
                     Event::Text(t) => t.chars().map(|c| !c.is_whitespace()).collect(),
                     Event::CData(t) => t.chars().map(|c| !c.is_whitespace()).collect(),
-                    _ => vec![true], // an entity: one character
+                    // An entity: one character, a space for the non-breaking ones.
+                    Event::GeneralRef(r) => vec![!matches!(&**r, "nbsp" | "#160" | "#xa0" | "#xA0" | "#32" | "#x20")],
+                    _ => vec![],
                 };
                 for v in visible {
                     if !v {
@@ -821,6 +870,45 @@ pub(crate) mod tests {
             let xp = layout.xpointer_at(c).unwrap();
             println!("  {at}: {xp} (back at {:?}, percentage {:.4})", layout.chars_of_xpointer(&xp), layout.fraction_at(c));
         }
+    }
+
+    /// Real chapters are not always well-formed XHTML; one sloppy chapter must not cut short
+    /// the text of the rest of it, or shift every page after it.
+    #[test]
+    fn sloppy_html_is_read_to_its_end() {
+        let rest: String = (1..=40).map(|n| format!("<p>Paragraph {n} of the chapter, long enough to get a mark of its own in the layout, which needs one hundred and twenty characters.</p>")).collect();
+        let clean = format!(r#"<html><body><h1>One</h1><p>R&amp;D was closed<br/>for the day.</p>{rest}</body></html>"#);
+        let sloppy = format!(r#"<html><body><h1>One</h1><p>R&D was closed<br>for the day.</p>{rest}</body></html>"#);
+        let (clean, sloppy) = (parse_text(&clean, MIN_MARK_GAP), parse_text(&sloppy, MIN_MARK_GAP));
+        assert!(clean.complete && sloppy.complete);
+        assert_eq!(sloppy.chars, clean.chars, "the bare & counts as one character, <br> as a space");
+        assert_eq!(sloppy.marks, clean.marks, "paragraphs after the <br> are named as they are in KOReader");
+        assert!(sloppy.marks.last().unwrap().0.starts_with("body/p["), "{:?}", sloppy.marks.last());
+
+        // HTML entities and void elements, stray end tags.
+        let html = r#"<html><body><p>A&nbsp;B&eacute;<img src="x.png">C</p></span><p>D</p></body></html>"#;
+        let text = parse_text(html, 0);
+        assert!(text.complete);
+        assert_eq!(text.chars, "A Bé C D".chars().count() as u64 - 1, "&nbsp; is a space; &eacute; one letter; no space at <img>");
+        assert_eq!(text.marks.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["body/p[1]", "body/p[2]"]);
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_read_to_its_end_is_estimated_from_its_size() {
+        let body =
+            |n: usize| -> String { (0..n).map(|i| format!("<p>Paragraph {i} with a fair amount of ordinary text in it.</p>")).collect() };
+        let broken = Doc { title: "Chapter 2".into(), body: format!("{}<!-- never closed {}", body(5), body(45)), linear: true };
+        let docs = |second: Doc| {
+            vec![
+                Doc { title: "Chapter 1".into(), body: body(50), linear: true },
+                second,
+                Doc { title: "Chapter 3".into(), body: body(50), linear: true },
+            ]
+        };
+        assert!(!parse_text(&format!("<html><body>{}</body></html>", broken.body), 0).complete);
+        let layout = layout(&build_epub_docs(&docs(broken))).unwrap();
+        let (one, two) = (layout.files[0].chars as f64, layout.files[1].chars as f64);
+        assert!((two / one - 1.0).abs() < 0.15, "estimated near chapter 1's size, not cut to 5 paragraphs: {two} vs {one}");
     }
 
     #[test]

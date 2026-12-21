@@ -746,6 +746,10 @@ mod tests {
             assert!((page - 1..=page).contains(&book.page_at_remote(0.9, Some(&xpointer))));
             assert_eq!(book.page_at_remote(0.9, None), book.page_at(0.9), "no xpointer: the percentage");
             assert_eq!(book.page_at_remote(0.9, Some("")), book.page_at(0.9));
+            // An element that cannot be placed among the paragraphs: the percentage, not the
+            // start of the document.
+            let frag = xpointer.split("/body/p").next().unwrap();
+            assert_eq!(book.page_at_remote(0.9, Some(&format!("{frag}/body/aside/p"))), book.page_at(0.9));
         }
 
         #[test]

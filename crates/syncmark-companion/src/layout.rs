@@ -103,7 +103,10 @@ impl TextLayout {
 
     /// The text position a KOReader xpointer points at, if it is in this book: the paragraph it
     /// names (or the one around or after the element it names), plus its text offset when it
-    /// points straight into that paragraph's text.
+    /// points straight into that paragraph's text. A paragraph without a mark of its own (one
+    /// starting close after the previous mark) resolves to the mark before it, which is less than
+    /// [`crate::epub`]'s mark gap away. `None` when the place cannot be told (a path that cannot
+    /// be ordered against the marks), so the caller falls back to the percentage.
     pub fn chars_of_xpointer(&self, xpointer: &str) -> Option<f64> {
         let rest = xpointer.trim().strip_prefix("/body")?;
         let rest = rest.strip_prefix("[1]").unwrap_or(rest).strip_prefix("/DocFragment")?;
@@ -151,8 +154,59 @@ impl TextLayout {
         if let Some((_, before)) = marks.iter().find(|(p, _)| p.starts_with(&format!("{wanted}/")) || wanted.is_empty()) {
             return Some(base + before);
         }
-        Some(base)
+        // Any other element: the last mark known to come before it in document order (marks are
+        // in document order, so every earlier one does too), when the mark after that one is
+        // known to come after it. Otherwise it could be anywhere: leave it to the percentage.
+        use std::cmp::Ordering::{Greater, Less};
+        let mut order: Vec<_> = marks.iter().map(|(p, _)| document_order(p, &wanted)).collect();
+        // A mark in a sibling of a different name (an <h1> next to the <div> holding the wanted
+        // <p>) comes before that whole sibling if a later mark is inside it, after it if an
+        // earlier one is: an element's contents are contiguous in document order.
+        let steps: Vec<&str> = wanted.split('/').collect();
+        for j in 0..marks.len() {
+            if order[j].is_some() {
+                continue;
+            }
+            let theirs: Vec<&str> = marks[j].0.split('/').collect();
+            let Some(d) = steps.iter().zip(&theirs).position(|(a, b)| a != b) else { continue };
+            let branch = format!("{}/", steps[..=d].join("/"));
+            let inside = |m: &(String, f64)| format!("{}/", m.0).starts_with(&branch);
+            if marks[j + 1..].iter().any(inside) {
+                order[j] = Some(Less);
+            } else if marks[..j].iter().any(inside) {
+                order[j] = Some(Greater);
+            }
+        }
+        let before = order.iter().rposition(|o| matches!(o, Some(Less)));
+        let next = before.map_or(0, |i| i + 1);
+        if next < order.len() && order[next] != Some(Greater) {
+            return None;
+        }
+        Some(base + before.map_or(0.0, |i| marks[i].1))
     }
+}
+
+/// How element path `a` compares with `b` in document order (an ancestor comes first), when
+/// that can be told from the paths alone: siblings of different names cannot be ordered.
+fn document_order(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let step = |s: &str| -> (String, u32) {
+        match s.split_once('[') {
+            Some((name, rest)) => (name.to_owned(), rest.trim_end_matches(']').parse().unwrap_or(1)),
+            None => (s.to_owned(), 1),
+        }
+    };
+    let (a, b): (Vec<&str>, Vec<&str>) =
+        (a.split('/').filter(|s| !s.is_empty()).collect(), b.split('/').filter(|s| !s.is_empty()).collect());
+    for (x, y) in a.iter().zip(&b) {
+        let ((xn, xi), (yn, yi)) = (step(x), step(y));
+        if xn != yn {
+            return None;
+        }
+        if xi != yi {
+            return Some(xi.cmp(&yi));
+        }
+    }
+    Some(a.len().cmp(&b.len()))
 }
 
 /// `p[1]` and `p` are the same step.
@@ -283,8 +337,37 @@ mod tests {
         assert_eq!(l.chars_of_xpointer("/body/DocFragment[3]/body/div"), Some(1000.0), "a container: its first paragraph");
         assert_eq!(l.chars_of_xpointer("/body/DocFragment[3]"), Some(1000.0));
         assert_eq!(l.chars_of_xpointer("/body/DocFragment[9]/body/p"), None, "not in this book");
+        // Unmarked elements: the mark before them, or nothing when they cannot be ordered.
+        assert_eq!(l.chars_of_xpointer("/body/DocFragment[3]/body/div/p[3]/text().5"), Some(2500.0), "after p[2]");
+        assert_eq!(l.chars_of_xpointer("/body/DocFragment[3]/body/div/blockquote/p"), None, "a different element: unknown order");
         assert_eq!(l.chars_of_xpointer("12"), None, "a page number");
         assert_eq!(l.chars_of_xpointer(""), None);
+    }
+
+    /// Short paragraphs (dialogue) share a mark with the one before; an xpointer to any of them,
+    /// as KOReader or the web reader report it, must land there, not at the chapter's start.
+    #[test]
+    fn short_unmarked_paragraphs_resolve_to_the_mark_before_them() {
+        use crate::epub::tests::{Doc, build_epub_docs};
+        let lines: String = (1..=60).map(|n| format!("<p>Line {n}: \u{201c}Yes,\u{201d} she said.</p>")).collect();
+        let epub = build_epub_docs(&[Doc { title: "Chapter 1".into(), body: format!("<div>{lines}</div>"), linear: true }]);
+        let l = crate::epub::layout(&epub).unwrap();
+        let f = &l.files[0];
+        assert!(f.marks.len() < 30, "most short lines have no mark of their own: {}", f.marks.len());
+        assert_eq!(l.chars_of_xpointer("/body/DocFragment[1]/body/div/p[1]"), Some(0.0), "the line after the heading: the heading's mark");
+        for n in [10, 37, 60] {
+            for xp in [
+                format!("/body/DocFragment[1]/body/div/p[{n}]"),
+                format!("/body/DocFragment[1]/body/div/p[{n}]/text().3"),
+                format!("/body/DocFragment[1]/body/div/p[{n}]/span[2]/text().0"),
+            ] {
+                let at = l.chars_of_xpointer(&xp).unwrap();
+                // Where line n really starts: the heading, then each line and the gap after it.
+                let line = |k: usize| format!("Line {k}: \u{201c}Yes,\u{201d} she said.").chars().count() + 1;
+                let truth = ("Chapter 1".len() + 1 + (1..n).map(line).sum::<usize>()) as f64;
+                assert!(at <= truth && truth - at < 130.0, "{xp}: {at}, the line starts at {truth}");
+            }
+        }
     }
 
     #[test]

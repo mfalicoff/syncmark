@@ -218,6 +218,27 @@ impl BookOrbitClient {
         Ok(bytes)
     }
 
+    /// The first `len` bytes of a catalog file, to tell its format before downloading all of it
+    /// (asked as a range; the rest is not read if the server sends the whole file).
+    pub fn download_head(&self, download_url: &str, len: usize) -> Result<Vec<u8>, SyncError> {
+        if !download_url.starts_with("/api/v1/koreader/") {
+            return Err(SyncError::Decode(format!("unexpected download path {download_url}")));
+        }
+        let request = self
+            .agent
+            .get(&format!("{}{download_url}", self.server))
+            .timeout(Duration::from_secs(20))
+            .set("range", &format!("bytes=0-{}", len.saturating_sub(1)))
+            .set("x-auth-user", &self.credentials.username)
+            .set("x-auth-key", &self.credentials.key);
+        let response = self.call(request.call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::take(response.into_reader(), len as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| SyncError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
     /// The cover of catalog book `book_id` ([`CatalogBook::id`]). With the `etag` of a cached
     /// copy, BookOrbit answers [`Cover::NotModified`] when it has not changed.
     pub fn cover(&self, book_id: i64, etag: Option<&str>) -> Result<Cover, SyncError> {
