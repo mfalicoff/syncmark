@@ -84,9 +84,9 @@ class _BookSetupScreenState extends State<BookSetupScreen> {
 
   bool get _editing => widget.settings != null;
 
-  /// Whether pages will follow the ebook's text (its EPUB can be read), so the page count is
-  /// usually enough and the story bounds and checkpoints are only fine-tuning.
-  bool get _byText => (_downloadUrl ?? widget.entry?.downloadUrl) != null;
+  /// Whether pages follow the ebook's text: the book already maps by it, or its EPUB was just
+  /// read (a PDF or audiobook is not, and keeps the proportional wording).
+  bool get _byText => (widget.settings?.textLayout ?? false) || _outline != null;
   String get _title => widget.settings?.title ?? widget.entry!.title;
   String get _document => widget.settings?.document ?? widget.entry!.document!;
   int? get _coverId => widget.settings?.bookId ?? _bookId ?? widget.entry?.id;

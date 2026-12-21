@@ -53,7 +53,8 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     onSynced: _hardwareSynced,
     // Sync with BookOrbit while the bookmark waits for its answer, so it learns where the ebook
     // is now (and a page it read is checked against the ebook before it is pushed).
-    beforeAnswer: () => _sync(quiet: true),
+    // Never fetches ebooks for text layouts: the bookmark waits for its answer.
+    beforeAnswer: () => _sync(quiet: true, layouts: false),
   );
   String? _shownHardwareError;
 
@@ -191,7 +192,11 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     setState(() => _view = widget.app.view());
     _message('Synced ${summary.events} page turns from the bookmark');
     // Usually sent already, before the bookmark got its answer; otherwise now.
-    if (_hasPending) _sync(quiet: true);
+    if (_hasPending) {
+      _sync(quiet: true);
+    } else {
+      _addTextLayouts();
+    }
   }
 
   Future<void> _openDevice() async {
@@ -250,7 +255,8 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
 
   /// Send what is queued; this also checks where the ebook is (and never pushes a page over an
   /// ebook that is further on: the card then offers to catch up).
-  Future<void> _sync({bool quiet = false}) async {
+  /// With [layouts], books without a text layout get one afterwards (see [_addTextLayouts]).
+  Future<void> _sync({bool quiet = false, bool layouts = true}) async {
     if (_syncing) return;
     final wasQueued = _view.ebook.queued;
     setState(() => _syncing = true);
@@ -280,6 +286,27 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
         });
         _updateLive(_view.session);
       }
+    }
+    if (layouts) _addTextLayouts();
+  }
+
+  bool _addingLayouts = false;
+
+  /// Books set up before pages followed the ebook's text get that mapping (their EPUB is
+  /// fetched once). Runs after syncs and checks, never before one. When BookOrbit still has
+  /// this phone's page for such a book, the page goes out again under the new mapping.
+  Future<void> _addTextLayouts() async {
+    if (_addingLayouts || !mounted) return;
+    _addingLayouts = true;
+    try {
+      final queued = await widget.app.addTextLayouts(connection: widget.account.connection());
+      if (!mounted) return;
+      setState(() => _view = widget.app.view());
+      if (queued) await _sync(quiet: true, layouts: false);
+    } catch (_) {
+      // Saving failed; tried again on the next run.
+    } finally {
+      _addingLayouts = false;
     }
   }
 
@@ -311,10 +338,33 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     if (page != null) _message('Bookmark moved to page $page, where the ebook is');
   }
 
-  /// "Send": put the ebook on the paper page (it is behind, or has no position yet).
-  void _sendPage() {
+  /// Send the paper page to BookOrbit. When the ebook is further on this moves it back, so
+  /// that is confirmed first.
+  Future<void> _sendPage() async {
+    final ebook = _view.ebook;
+    if (ebook.state == EbookState.ebookAhead) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Send page ${_view.page}?'),
+          content: Text(
+            'The ebook${ebook.device == null ? '' : ' (${ebook.device})'} is on page ${ebook.page}. '
+            'Sending page ${_view.page} moves it back there.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(
+              key: const Key('ebook-send-confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('Send page ${_view.page}'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     _apply(widget.app.sendPage);
-    _sync();
+    await _sync();
   }
 
   /// Pull to refresh: send what is waiting, or just check where the ebook is.
@@ -410,24 +460,19 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
   Future<void> _refreshRemote({required int maxAge, bool allSlots = false}) async {
     if (_view.slots.every((s) => s.document == null) || _checking || _syncing) return;
     _checking = true;
-    final pendingBefore = widget.app.view().pendingProgress;
-    var corrected = false;
     try {
       final view = await widget.app.refreshRemote(
         connection: widget.account.connection(),
         maxAgeSeconds: maxAge,
         allSlots: allSlots,
       );
-      // A book set up before pages were mapped by the ebook's text got that mapping during the
-      // check, and its corrected position is queued: send it now.
-      corrected = widget.app.view().pendingProgress > pendingBefore;
       if (mounted && view.slot == _view.slot) setState(() => _view = widget.app.view());
     } catch (_) {
       // Saving failed; the card keeps the last known state.
     } finally {
       _checking = false;
     }
-    if (corrected && mounted) await _sync(quiet: true);
+    _addTextLayouts();
   }
 
   void _selectSlot(int slot) {

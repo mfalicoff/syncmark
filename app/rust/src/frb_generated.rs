@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 728350351;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 332676030;
 
 // Section: executor
 
@@ -82,6 +82,45 @@ fn wire__crate__api__syncmark__SyncMarkApp_add_checkpoint_impl(
                 let output_ok = crate::api::syncmark::SyncMarkApp::add_checkpoint(&*api_that_guard, api_paper_page, api_ebook)?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__syncmark__SyncMarkApp_add_text_layouts_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SyncMarkApp_add_text_layouts",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SyncMarkApp>>>::sse_decode(&mut deserializer);
+            let api_connection = <crate::api::syncmark::Connection>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                    ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::syncmark::SyncMarkApp::add_text_layouts(&*api_that_guard, api_connection)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -1328,6 +1367,7 @@ impl SseDecode for crate::api::syncmark::BookSettings {
         let mut var_checkpoints = <Vec<crate::api::syncmark::Checkpoint>>::sse_decode(deserializer);
         let mut var_downloadUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_bookId = <Option<i64>>::sse_decode(deserializer);
+        let mut var_textLayout = <bool>::sse_decode(deserializer);
         return crate::api::syncmark::BookSettings {
             document: var_document,
             title: var_title,
@@ -1337,6 +1377,7 @@ impl SseDecode for crate::api::syncmark::BookSettings {
             checkpoints: var_checkpoints,
             download_url: var_downloadUrl,
             book_id: var_bookId,
+            text_layout: var_textLayout,
         };
     }
 }
@@ -2012,13 +2053,14 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        15 => wire__crate__api__syncmark__SyncMarkApp_refresh_cover_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__syncmark__SyncMarkApp_refresh_remote_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__syncmark__SyncMarkApp_sync_now_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__syncmark__check_connection_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__syncmark__fetch_catalog_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__syncmark__fetch_outline_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__syncmark__SyncMarkApp_add_text_layouts_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__syncmark__SyncMarkApp_refresh_cover_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__syncmark__SyncMarkApp_refresh_remote_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__syncmark__SyncMarkApp_sync_now_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__syncmark__check_connection_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__syncmark__fetch_catalog_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__syncmark__fetch_outline_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__syncmark__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2032,33 +2074,33 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__syncmark__SyncMarkApp_add_checkpoint_impl(ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__syncmark__SyncMarkApp_assign_book_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__syncmark__SyncMarkApp_begin_hardware_sync_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__syncmark__SyncMarkApp_book_settings_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__syncmark__SyncMarkApp_clear_slot_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__syncmark__SyncMarkApp_cover_path_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__syncmark__SyncMarkApp_device_id_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__syncmark__SyncMarkApp_end_session_impl(ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__syncmark__SyncMarkApp_follow_ebook_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__syncmark__SyncMarkApp_open_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__syncmark__SyncMarkApp_pair_device_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__syncmark__SyncMarkApp_press_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__syncmark__SyncMarkApp_receive_frame_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__syncmark__SyncMarkApp_remember_outline_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__syncmark__SyncMarkApp_remote_page_controls_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__syncmark__SyncMarkApp_remove_checkpoint_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__syncmark__SyncMarkApp_select_slot_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__syncmark__SyncMarkApp_send_page_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__syncmark__SyncMarkApp_set_page_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__syncmark__SyncMarkApp_set_use_phone_as_bookmark_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__syncmark__SyncMarkApp_start_session_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__syncmark__SyncMarkApp_unpair_device_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__syncmark__SyncMarkApp_update_book_settings_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__syncmark__SyncMarkApp_view_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__syncmark__credential_key_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__syncmark__preview_percentage_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__syncmark__SyncMarkApp_assign_book_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__syncmark__SyncMarkApp_begin_hardware_sync_impl(ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__syncmark__SyncMarkApp_book_settings_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__syncmark__SyncMarkApp_clear_slot_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__syncmark__SyncMarkApp_cover_path_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__syncmark__SyncMarkApp_device_id_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__syncmark__SyncMarkApp_end_session_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__syncmark__SyncMarkApp_follow_ebook_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__syncmark__SyncMarkApp_open_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__syncmark__SyncMarkApp_pair_device_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__syncmark__SyncMarkApp_press_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__syncmark__SyncMarkApp_prune_covers_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__syncmark__SyncMarkApp_receive_frame_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__syncmark__SyncMarkApp_remember_outline_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__syncmark__SyncMarkApp_remote_page_controls_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__syncmark__SyncMarkApp_remove_checkpoint_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__syncmark__SyncMarkApp_select_slot_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__syncmark__SyncMarkApp_send_page_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__syncmark__SyncMarkApp_set_page_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__syncmark__SyncMarkApp_set_use_phone_as_bookmark_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__syncmark__SyncMarkApp_start_session_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__syncmark__SyncMarkApp_unpair_device_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__syncmark__SyncMarkApp_update_book_settings_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__syncmark__SyncMarkApp_view_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__syncmark__credential_key_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__syncmark__preview_percentage_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__syncmark__sync_failed_control_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2091,6 +2133,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::syncmark::BookSettings {
             self.checkpoints.into_into_dart().into_dart(),
             self.download_url.into_into_dart().into_dart(),
             self.book_id.into_into_dart().into_dart(),
+            self.text_layout.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2520,6 +2563,7 @@ impl SseEncode for crate::api::syncmark::BookSettings {
         <Vec<crate::api::syncmark::Checkpoint>>::sse_encode(self.checkpoints, serializer);
         <Option<String>>::sse_encode(self.download_url, serializer);
         <Option<i64>>::sse_encode(self.book_id, serializer);
+        <bool>::sse_encode(self.text_layout, serializer);
     }
 }
 

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `add_missing_layouts`, `book_with`, `change_book`, `client`, `control_bytes`, `covers_dir`, `ebook_of`, `end_session_at`, `fetched_layout`, `fetched_layouts`, `follow_ebook_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `record_remote`, `refresh_remote_with`, `resume_virtual`, `save`, `saved_layout`, `session_at`, `set_page_at`, `slot_books`, `start_session_at`, `sync_with`, `touch_session`, `view_at`, `view_of`, `with_mapping_of`
+// These functions are ignored because they are not marked as `pub`: `add_text_layouts_with`, `book_with`, `change_book`, `client`, `control_bytes`, `covers_dir`, `ebook_of`, `end_session_at`, `fetched_layout`, `fetched_layouts`, `follow_ebook_at`, `hardware_source`, `idle_limit`, `instance_key`, `instances`, `lock`, `now_unix`, `open_at`, `page_of`, `press_at`, `receive_frame_at`, `receiver`, `record_remote`, `refresh_remote_with`, `resume_virtual`, `retry_text_layout`, `save`, `saved_layout`, `session_at`, `set_page_at`, `slot_books`, `start_session_at`, `sync_with`, `touch_session`, `view_at`, `view_of`, `with_mapping_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inner`, `PairedDevice`, `Saved`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -64,6 +64,21 @@ abstract class SyncMarkApp implements RustOpaqueInterface {
   /// (0-1), e.g. the `start` of a chapter from [`fetch_outline`]. Saved like
   /// [`Self::update_book_settings`].
   BookmarkView addCheckpoint({required int paperPage, required double ebook});
+
+  /// Books set up before pages were mapped by the ebook's text (saved without a layout, but
+  /// with the ebook's download link): fetch each EPUB, keep its text layout with the book
+  /// (story mapping, checkpoints and offset unchanged, validated as "Adjust sync" does), and
+  /// say whether anything changed. Run after a sync or ebook check, never before one: the
+  /// download can take a while.
+  ///
+  /// The corrected position is queued only where BookOrbit still has this phone's own push
+  /// for the slot's page (nobody moved the ebook since): an idle slot never overwrites
+  /// progress made elsewhere. Then `true` means there is something to send.
+  ///
+  /// Not an EPUB (told from the file's first bytes, before downloading it) or an EPUB that
+  /// cannot be read: remembered in the state, and not tried again until the book is set up or
+  /// adjusted again. A network error: tried again on the next run.
+  Future<bool> addTextLayouts({required Connection connection});
 
   /// Put a BookOrbit book in the current slot.
   /// `story` lines the paper edition up with the ebook (see [`fetch_outline`]); without it
@@ -218,6 +233,9 @@ class BookSettings {
   /// BookOrbit's id for the book (for its cover); `None` for books added before it was kept.
   final PlatformInt64? bookId;
 
+  /// Pages follow the ebook's text (its EPUB was read), so the page count is usually enough.
+  final bool textLayout;
+
   const BookSettings({
     required this.document,
     required this.title,
@@ -227,6 +245,7 @@ class BookSettings {
     required this.checkpoints,
     this.downloadUrl,
     this.bookId,
+    required this.textLayout,
   });
 
   @override
@@ -238,7 +257,8 @@ class BookSettings {
       story.hashCode ^
       checkpoints.hashCode ^
       downloadUrl.hashCode ^
-      bookId.hashCode;
+      bookId.hashCode ^
+      textLayout.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -252,7 +272,8 @@ class BookSettings {
           story == other.story &&
           checkpoints == other.checkpoints &&
           downloadUrl == other.downloadUrl &&
-          bookId == other.bookId;
+          bookId == other.bookId &&
+          textLayout == other.textLayout;
 }
 
 class BookmarkView {

@@ -37,10 +37,12 @@ is saved in the state file, so the card shows at once and offline.
   percentage it pushed within 1e-5, and turned back into the exact paper page it was pushed for;
   it is never re-derived from the percentage, so it cannot come back as "ebook ahead by 1".
 - **Furthest wins**: before a queued page is pushed, the book's position is read; if another
-  device has the ebook at least 2 pages further on, the page is not pushed (the reading time
-  still is) and the card offers to move the bookmark there. Nothing moves the ebook backwards
-  without the reader: reading on past it on paper, or **Send** on the card. If the position cannot
-  be read, nothing is pushed.
+  device's position is on that page or further on, the page is not pushed (the reading time
+  still is): pushing it would move the ebook back to the start of the page. Only a page that
+  starts past the ebook's position goes out. When the ebook is 2 or more pages ahead the card
+  offers to move the bookmark there, or (less prominently, after a confirmation) **Send page N
+  instead**. Nothing moves the ebook backwards without the reader. If the position cannot be
+  read, nothing is pushed.
 - **When it is checked**: on opening the app and coming back to it, when a reading session
   starts, on changing slot (each at most once a minute per book), and always on Sync, pull to
   refresh and More > Check the ebook now. A sync also checks the slots' other books not checked
@@ -55,6 +57,11 @@ is saved in the state file, so the card shows at once and offline.
   ebook's place is a violet point on the progress bar.
 - The chapter name comes from the ebook's table of contents, kept when the book is set up or
   its sync adjusted.
+- **Books set up before pages followed the ebook's text** get that mapping after a sync or
+  check (never before one, nor in the hardware bookmark's answer window): the EPUB is fetched
+  once, its first bytes checked first (a PDF or audiobook is never downloaded, and is remembered
+  until the book is set up or adjusted again). The page is sent again under the new mapping only
+  where BookOrbit still has this phone's own push for it; an ebook moved elsewhere is left alone.
 
 **Covers** come from BookOrbit's catalog thumbnails (`lib/covers.dart`, cache in
 `rust/src/covers.rs`): cached in the app support directory under `covers/` by BookOrbit book id,

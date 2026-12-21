@@ -108,6 +108,34 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('the ebook further on: the paper page can still be sent, after a confirmation', (tester) async {
+    app.setPage(page: 100);
+    await open(tester);
+    // Someone skimmed the ebook to the end.
+    server.readElsewhere(doc, 300 / 400);
+    await settle(tester);
+    expect(cardTitle(tester), 'Ebook is at page 300');
+    expect(server.pushes, isEmpty);
+
+    await tester.tap(find.byKey(const Key('ebook-send-instead')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('moves it back there'), findsOneWidget);
+    // Cancel keeps it where it is.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await settle(tester, rounds: 2);
+    expect(server.pushes, isEmpty);
+
+    await tester.tap(find.byKey(const Key('ebook-send-instead')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ebook-send-confirm')));
+    await tester.pump();
+    await settle(tester);
+    expect(server.pushes.single['percentage'], 100 / 400);
+    expect(cardTitle(tester), 'Ebook is now on page 100');
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('offline: the page waits, the card says why, pull to refresh retries', (tester) async {
     await open(tester);
     server.down = true;
@@ -180,5 +208,6 @@ void main() {
     expect(cardTitle(tester), 'Ebook is at page 150');
     expect(find.byKey(const Key('ebook-turn-bookmark')), findsOneWidget, reason: 'the bookmark is turned by hand');
     expect(find.byKey(const Key('ebook-follow')), findsNothing);
+    expect(find.byKey(const Key('ebook-send-instead')), findsOneWidget, reason: 'also with the hardware bookmark');
   });
 }

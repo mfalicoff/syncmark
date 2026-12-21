@@ -20,7 +20,7 @@ use syncmark_companion::{
 use syncmark_core::protocol::{self, Control, RemotePage, Title};
 use syncmark_core::{Input, SLOTS};
 
-use crate::remote::{chapter_at, Chapter, Compared, Contact, EbookFiles, Position, Remote};
+use crate::remote::{chapter_at, looks_like_epub, Chapter, Compared, Contact, EbookFiles, Position, Remote, EPUB_HEAD};
 use crate::session::ReadingSession;
 
 /// How to reach BookOrbit with the KOReader sync login.
@@ -76,6 +76,8 @@ pub struct BookSettings {
     pub download_url: Option<String>,
     /// BookOrbit's id for the book (for its cover); `None` for books added before it was kept.
     pub book_id: Option<i64>,
+    /// Pages follow the ebook's text (its EPUB was read), so the page count is usually enough.
+    pub text_layout: bool,
 }
 
 /// One of the bookmark's slots, for the slot picker.
@@ -465,6 +467,10 @@ struct Saved {
     /// the ebook is further on.
     #[serde(default)]
     send_anyway: Vec<String>,
+    /// Documents whose ebook has no text layout to map pages by (not an EPUB, or one that could
+    /// not be read): not downloaded again until the book is set up or adjusted again.
+    #[serde(default)]
+    no_text_layout: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -575,6 +581,7 @@ impl SyncMarkApp {
                 contact: Contact::default(),
                 chapters: HashMap::new(),
                 send_anyway: Vec::new(),
+                no_text_layout: Vec::new(),
             },
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
@@ -740,6 +747,7 @@ impl SyncMarkApp {
         book.book_id = book_id;
         let mut s = self.lock();
         let slot = s.bookmark.slot;
+        self.retry_text_layout(&mut s, &book.document);
         s.companion.assign(slot, Some(book));
         self.save(&s)?;
         Ok(view_of(&s, now_unix()))
@@ -764,6 +772,7 @@ impl SyncMarkApp {
             checkpoints: book.anchors().iter().map(|a| Checkpoint { paper_page: a.paper_page, ebook: a.ebook }).collect(),
             download_url: book.download_url.clone(),
             book_id: book.book_id,
+            text_layout: book.layout().is_some(),
         })
     }
 
@@ -854,7 +863,9 @@ impl SyncMarkApp {
         let known = !s.hardware_source() || s.device.as_ref().is_some_and(|d| d.status.is_some());
         let page = known.then(|| page_of(&s, slot));
         let before = s.companion.clone();
+        let document = book.document.clone();
         s.companion.update_book(slot, book, page)?;
+        self.retry_text_layout(&mut s, &document);
         if let Err(e) = self.save(&s) {
             s.companion = before;
             return Err(e);
@@ -863,56 +874,85 @@ impl SyncMarkApp {
     }
 
     /// Books set up before pages were mapped by the ebook's text (saved without a layout, but
-    /// with the EPUB's download link): fetch each EPUB once per run, keep its text layout with
-    /// the book (story mapping, checkpoints and offset unchanged, validated as "Adjust sync"
-    /// does), and queue the current page under the new mapping, so the next push moves the
-    /// ebook to the accurate place. Never fails: a book whose EPUB cannot be read stays as it
-    /// was and is not tried again until the app restarts. Returns whether a book changed.
-    fn add_missing_layouts<B: EbookFiles>(&self, backend: &mut B) -> bool {
+    /// with the ebook's download link): fetch each EPUB, keep its text layout with the book
+    /// (story mapping, checkpoints and offset unchanged, validated as "Adjust sync" does), and
+    /// say whether anything changed. Run after a sync or ebook check, never before one: the
+    /// download can take a while.
+    ///
+    /// The corrected position is queued only where BookOrbit still has this phone's own push
+    /// for the slot's page (nobody moved the ebook since): an idle slot never overwrites
+    /// progress made elsewhere. Then `true` means there is something to send.
+    ///
+    /// Not an EPUB (told from the file's first bytes, before downloading it) or an EPUB that
+    /// cannot be read: remembered in the state, and not tried again until the book is set up or
+    /// adjusted again. A network error: tried again on the next run.
+    pub fn add_text_layouts(&self, connection: Connection) -> Result<bool> {
+        Ok(self.add_text_layouts_with(&mut client(&connection, &self.device_id())))
+    }
+
+    pub(crate) fn add_text_layouts_with<B: EbookFiles>(&self, backend: &mut B) -> bool {
         let wanted: Vec<(String, String)> = {
             let s = self.lock();
             let mut tried = self.inner.layout_tried.lock().unwrap_or_else(|e| e.into_inner());
             (0..SLOTS as u8)
                 .filter_map(|slot| s.companion.book(slot))
-                .filter(|b| b.layout().is_none())
+                .filter(|b| b.layout().is_none() && !s.no_text_layout.contains(&b.document))
                 .filter_map(|b| Some((b.document.clone(), b.download_url.clone()?)))
                 .filter(|(document, _)| tried.insert(document.clone()))
                 .collect()
         };
-        let mut changed = false;
+        let mut queued = false;
         for (document, download_url) in wanted {
-            // Off the lock: the download can take a while and presses keep working.
-            let layout = match backend.download_ebook(&download_url) {
-                Ok(epub) => match syncmark_companion::epub::layout(&epub) {
-                    Ok(layout) => layout,
-                    Err(_) => continue,
-                },
+            // Off the lock: presses keep working.
+            let layout = match backend.ebook_head(&download_url, EPUB_HEAD) {
                 Err(_) => continue,
+                Ok(head) if !looks_like_epub(&head) => None,
+                Ok(_) => match backend.download_ebook(&download_url) {
+                    Err(_) => continue,
+                    Ok(epub) => syncmark_companion::epub::layout(&epub).ok().filter(|l| l.total_chars() > 0),
+                },
             };
             let mut s = self.lock();
+            let Some(layout) = layout else {
+                if !s.no_text_layout.contains(&document) {
+                    s.no_text_layout.push(document);
+                    let _ = self.save(&s);
+                }
+                continue;
+            };
             let before = s.companion.clone();
             let known = !s.hardware_source() || s.device.as_ref().is_some_and(|d| d.status.is_some());
-            let mut updated = false;
+            let (mut updated, mut requeued) = (false, false);
             for slot in 0..SLOTS as u8 {
                 let Some(old) = s.companion.book(slot).filter(|b| b.document == document && b.layout().is_none()) else {
                     continue;
                 };
                 let Ok(book) = with_mapping_of(old).map(|b| b.with_layout(layout.clone())) else { continue };
-                if book.layout().is_none() {
-                    continue;
+                // Where we last put the ebook, and nobody moved it since: put it there by text.
+                let page = page_of(&s, slot);
+                let ours = s.remote.get(&document).and_then(|r| r.position.as_ref()).is_some_and(|p| p.own && p.exact_page == Some(page));
+                let requeue = (known && ours).then_some(page);
+                if s.companion.update_book(slot, book, requeue).is_ok() {
+                    updated = true;
+                    requeued |= requeue.is_some();
                 }
-                let page = known.then(|| page_of(&s, slot));
-                updated |= s.companion.update_book(slot, book, page).is_ok();
             }
             if updated {
                 if self.save(&s).is_ok() {
-                    changed = true;
+                    queued |= requeued;
                 } else {
                     s.companion = before;
                 }
             }
         }
-        changed
+        queued
+    }
+
+    /// The book was set up or adjusted again (its ebook perhaps picked again): try its text
+    /// layout again on the next [`Self::add_text_layouts`].
+    fn retry_text_layout(&self, s: &mut Saved, document: &str) {
+        s.no_text_layout.retain(|d| d != document);
+        self.inner.layout_tried.lock().unwrap_or_else(|e| e.into_inner()).remove(document);
     }
 
     #[frb(sync)]
@@ -936,15 +976,11 @@ impl SyncMarkApp {
         self.sync_with(&mut client(&connection, &self.device_id()), now_unix())
     }
 
-    pub(crate) fn sync_with<B: ProgressSync + syncmark_companion::ReadingStatsSync + EbookFiles>(
+    pub(crate) fn sync_with<B: ProgressSync + syncmark_companion::ReadingStatsSync>(
         &self,
         backend: &mut B,
         now: i64,
     ) -> Result<SyncResult> {
-        // First, so a corrected position goes out with this sync.
-        if self.lock().in_flight.is_none() {
-            self.add_missing_layouts(backend);
-        }
         let (mut outbox, device_id, books, known, send_anyway) = {
             let mut s = self.lock();
             if s.in_flight.is_some() {
@@ -1044,16 +1080,13 @@ impl SyncMarkApp {
         self.refresh_remote_with(&mut client(&connection, &self.device_id()), max_age_seconds, all_slots, now_unix())
     }
 
-    pub(crate) fn refresh_remote_with<B: ProgressSync + EbookFiles>(
+    pub(crate) fn refresh_remote_with<B: ProgressSync>(
         &self,
         backend: &mut B,
         max_age_seconds: u32,
         all_slots: bool,
         now: i64,
     ) -> Result<BookmarkView> {
-        // A book that just got its text layout has its corrected position queued: the app
-        // sends it (see the bookmark screen's refresh).
-        self.add_missing_layouts(backend);
         let (wanted, device_id, known) = {
             let s = self.lock();
             let current = s.companion.book(s.bookmark.slot).map(|b| b.document.clone());
@@ -1882,6 +1915,7 @@ mod tests {
         /// EPUBs by download URL.
         ebooks: HashMap<String, Vec<u8>>,
         downloads: usize,
+        heads: usize,
         /// The phone's device id, as the real client sends it with each push.
         phone: String,
     }
@@ -1942,6 +1976,13 @@ mod tests {
     }
 
     impl EbookFiles for Server {
+        fn ebook_head(&mut self, download_url: &str, len: usize) -> Result<Vec<u8>, SyncError> {
+            self.check()?;
+            self.heads += 1;
+            let file = self.ebooks.get(download_url).ok_or(SyncError::Http { status: 404, body: "no such file".into() })?;
+            Ok(file[..len.min(file.len())].to_vec())
+        }
+
         fn download_ebook(&mut self, download_url: &str) -> Result<Vec<u8>, SyncError> {
             self.check()?;
             self.downloads += 1;
@@ -2019,64 +2060,152 @@ mod tests {
     }
 
     #[test]
-    fn books_set_up_before_text_mapping_get_it_on_the_next_sync() {
+    fn books_set_up_before_text_mapping_get_it_after_a_sync() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.json").to_string_lossy().into_owned();
         let url = "/api/v1/koreader/books/7/download";
+        let mut server = Server::default();
         {
-            // Saved by an older app: the download link is kept, but no layout.
+            // Saved by an older app: the download link is kept, but no layout. Page 100 was
+            // pushed, and BookOrbit still has it.
             let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
             app.assign_book(DOC.into(), "Dune".into(), 300, 0, None, Some(url.into()), Some(7)).unwrap();
             app.add_checkpoint(150, 0.5).unwrap();
             app.set_page(100).unwrap();
-            let mut old_server = Server::for_app(&app);
-            app.sync_with(&mut old_server, T0 + 5).unwrap();
-            assert_eq!(old_server.pushes.len(), 1);
-            let s = app.lock();
-            assert!(s.companion.book(0).unwrap().layout().is_none());
-            assert!(s.companion.outbox.pending_progress().is_empty());
+            server.phone = app.device_id();
+            app.sync_with(&mut server, T0 + 5).unwrap();
+            assert_eq!(server.pushes.len(), 1);
+            server.pushes.clear();
+            assert!(app.lock().companion.book(0).unwrap().layout().is_none());
         }
 
-        // The EPUB cannot be fetched: the sync goes on, the book is unchanged, and it is not
-        // asked for again this run.
+        // A sync does not fetch it (it would hold up the pushes). After it, the EPUB cannot be
+        // fetched: the book is unchanged, and it is not asked for again this run.
         let app = SyncMarkApp::open_at(path.clone(), T0 + 10).unwrap();
-        let mut server = Server::for_app(&app);
-        let result = app.sync_with(&mut server, T0 + 20).unwrap();
-        assert_eq!(result.error, None);
-        assert_eq!(server.downloads, 1);
-        assert!(app.lock().companion.book(0).unwrap().layout().is_none());
         server.ebooks.insert(url.into(), epub(6, 3000));
-        app.sync_with(&mut server, T0 + 30).unwrap();
-        assert_eq!(server.downloads, 1, "once per run");
+        server.offline = true;
+        assert!(!app.add_text_layouts_with(&mut server));
+        server.offline = false;
+        assert!(!app.add_text_layouts_with(&mut server));
+        assert_eq!((server.heads, server.downloads), (0, 0), "once per run");
+        assert!(app.lock().companion.book(0).unwrap().layout().is_none());
+        assert!(app.lock().no_text_layout.is_empty(), "a network error is not remembered");
         drop(app);
 
-        // Next run: the layout is kept with the book, settings unchanged, and page 100 is
-        // pushed again under the text mapping.
+        // Next run: the layout is kept with the book, settings unchanged, and page 100 (where
+        // this phone left the ebook) is pushed again under the text mapping.
         let app = SyncMarkApp::open_at(path, T0 + 100).unwrap();
         let before = app.book_settings().unwrap();
+        assert!(!before.text_layout);
         let percentage_before = Book::percentage(app.lock().companion.book(0).unwrap(), 100);
-        let result = app.sync_with(&mut server, T0 + 110).unwrap();
-        assert_eq!((result.error, result.progress_sent), (None, 1));
-        assert_eq!(server.downloads, 2);
-        let s = app.lock();
-        let book = s.companion.book(0).unwrap();
-        assert!(book.layout().is_some());
-        assert_eq!((book.download_url.as_deref(), book.book_id), (Some(url), Some(7)));
-        drop(s);
+        assert_eq!(app.sync_with(&mut server, T0 + 105).unwrap().progress_sent, 0);
+        assert_eq!(server.downloads, 0);
+        assert!(app.add_text_layouts_with(&mut server), "a corrected position to send");
+        assert_eq!((server.heads, server.downloads), (1, 1));
         let after = app.book_settings().unwrap();
+        assert!(after.text_layout);
+        assert_eq!((after.download_url.as_deref(), after.book_id), (Some(url), Some(7)));
         assert_eq!(
             (after.total_pages, after.page_offset, after.story.is_some(), after.checkpoints),
             (before.total_pages, before.page_offset, before.story.is_some(), before.checkpoints),
             "offset, story and checkpoints kept"
         );
+        let result = app.sync_with(&mut server, T0 + 110).unwrap();
+        assert_eq!((result.error, result.progress_sent), (None, 1));
         let pushed = server.pushes.last().unwrap();
         assert_eq!(pushed.page, 100);
         assert_ne!(pushed.percentage, percentage_before, "moved to the place the text puts page 100");
         assert_eq!(app.view().ebook.state, EbookState::InSync);
 
-        // Nothing more to do on later syncs.
-        app.sync_with(&mut server, T0 + 200).unwrap();
-        assert_eq!((server.downloads, server.pushes.len()), (2, 1));
+        // Nothing more to do later.
+        assert!(!app.add_text_layouts_with(&mut server));
+        assert_eq!((server.downloads, server.pushes.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_page_the_ebook_is_already_on_is_not_pushed_back_to_its_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, None, None).unwrap();
+        let mut server = Server::for_app(&app);
+        // KOReader is part-way down page 143 (and one reader a page further on).
+        for (i, (ebook, paper)) in [(143.6, 143), (145.3, 144)].into_iter().enumerate() {
+            let t = T0 + 100 * i as i64;
+            server.read_elsewhere(DOC, ebook / 400.0);
+            // The bookmark is put on that page (an X4 jump, or typing it in).
+            app.set_page_at(paper, t).unwrap();
+            assert_eq!(app.view().pending_progress, 1);
+            let result = app.sync_with(&mut server, t + 10).unwrap();
+            assert_eq!((result.progress_sent, result.held_back, server.pushes.len()), (0, 1, 0), "ebook at {ebook}");
+            let view = app.view();
+            assert_eq!((view.ebook.state, view.pending_progress, view.ebook.queued), (EbookState::InSync, 0, false));
+        }
+        // A page that starts past the ebook's position goes out.
+        app.set_page_at(147, T0 + 300).unwrap();
+        assert_eq!(app.sync_with(&mut server, T0 + 310).unwrap().progress_sent, 1);
+    }
+
+    #[test]
+    fn a_text_layout_does_not_move_an_ebook_read_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = temp_app(&dir);
+        let url = "/api/v1/koreader/books/7/download";
+        // Finished on paper at 350 long ago; now re-read in KOReader, at about page 40.
+        app.assign_book(DOC.into(), "Dune".into(), 400, 0, None, Some(url.into()), None).unwrap();
+        app.set_page_at(350, T0).unwrap();
+        let mut server = Server::for_app(&app);
+        app.sync_with(&mut server, T0 + 10).unwrap();
+        server.read_elsewhere(DOC, 0.1);
+        app.refresh_remote_with(&mut server, 0, true, T0 + 20).unwrap();
+        server.ebooks.insert(url.into(), epub(6, 3000));
+
+        assert!(!app.add_text_layouts_with(&mut server), "nothing to send");
+        assert!(app.book_settings().unwrap().text_layout);
+        assert_eq!(app.view().pending_progress, 0);
+        let pushes = server.pushes.len();
+        app.sync_with(&mut server, T0 + 30).unwrap();
+        assert_eq!(server.pushes.len(), pushes, "the ebook stays where KOReader left it");
+    }
+
+    #[test]
+    fn a_book_that_is_not_an_epub_is_not_downloaded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json").to_string_lossy().into_owned();
+        let url = "/api/v1/koreader/books/9/download";
+        let mut server = Server::default();
+        server.ebooks.insert(url.into(), b"%PDF-1.7\n%\xe2\xe3\xcf\xd3 a large scanned book".to_vec());
+        {
+            let app = SyncMarkApp::open_at(path.clone(), T0).unwrap();
+            app.assign_book(DOC.into(), "Dune".into(), 300, 0, None, Some(url.into()), None).unwrap();
+            assert!(!app.add_text_layouts_with(&mut server));
+            // Told from the first bytes: the file itself is never downloaded.
+            assert_eq!((server.heads, server.downloads), (1, 0));
+            assert!(!app.book_settings().unwrap().text_layout);
+        }
+        // Remembered across runs.
+        let app = SyncMarkApp::open_at(path.clone(), T0 + 100).unwrap();
+        assert!(!app.add_text_layouts_with(&mut server));
+        assert_eq!(server.heads, 1);
+        // Adjusting the book (e.g. after picking its ebook again) tries once more.
+        app.update_book_settings(300, 0, None, vec![], None, None).unwrap();
+        server.ebooks.insert(url.into(), epub(4, 1000));
+        app.add_text_layouts_with(&mut server);
+        assert_eq!((server.heads, server.downloads), (2, 1));
+        assert!(app.book_settings().unwrap().text_layout);
+        assert!(app.lock().no_text_layout.is_empty());
+    }
+
+    #[test]
+    fn epubs_are_told_from_other_files_by_their_first_bytes() {
+        assert!(looks_like_epub(&epub(1, 10)[..EPUB_HEAD]));
+        assert!(!looks_like_epub(b"%PDF-1.7\n"));
+        assert!(!looks_like_epub(b"ID3\x04\x00\x00 an mp3"));
+        assert!(!looks_like_epub(b""));
+        // A ZIP of something else that says so.
+        let mut cbz = b"PK\x03\x04".to_vec();
+        cbz.extend([0u8; 26]);
+        cbz.extend(b"mimetypeapplication/vnd.comicbook+zip");
+        assert!(!looks_like_epub(&cbz));
     }
 
     impl syncmark_companion::ReadingStatsSync for Server {

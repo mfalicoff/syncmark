@@ -28,13 +28,33 @@ const SAME_POSITION: f64 = 1e-5;
 /// Downloads a book's EPUB from BookOrbit (its catalog `download_url`), to build the text layout
 /// of books set up before pages were mapped by text.
 pub(crate) trait EbookFiles {
+    /// The first `len` bytes of the file, to tell an EPUB from a PDF or audiobook cheaply.
+    fn ebook_head(&mut self, download_url: &str, len: usize) -> Result<Vec<u8>, SyncError>;
     fn download_ebook(&mut self, download_url: &str) -> Result<Vec<u8>, SyncError>;
 }
 
 impl EbookFiles for syncmark_companion::bookorbit::BookOrbitClient {
+    fn ebook_head(&mut self, download_url: &str, len: usize) -> Result<Vec<u8>, SyncError> {
+        self.download_head(download_url, len)
+    }
+
     fn download_ebook(&mut self, download_url: &str) -> Result<Vec<u8>, SyncError> {
         self.download(download_url)
     }
+}
+
+/// How many bytes [`looks_like_epub`] needs.
+pub(crate) const EPUB_HEAD: usize = 64;
+
+/// Whether a file starting with `head` can be an EPUB: a ZIP, and when its first entry is
+/// `mimetype` (as the EPUB container requires) that says `application/epub+zip`. PDFs and
+/// audio files fail on the first four bytes.
+pub(crate) fn looks_like_epub(head: &[u8]) -> bool {
+    if !head.starts_with(b"PK\x03\x04") {
+        return false;
+    }
+    let Some(name) = head.get(30..38) else { return true };
+    name != b"mimetype" || head.get(38..58).is_none_or(|m| m == b"application/epub+zip")
 }
 
 /// One check of a book's position in BookOrbit.
@@ -113,10 +133,12 @@ impl Position {
         compare(paper_page, self.page(book), self.own)
     }
 
-    /// Pushing paper page `queued` would move the ebook backwards: it is ahead, and not because
-    /// of this phone.
+    /// Pushing paper page `queued` would move the ebook backwards: another device's position is
+    /// at or past the start of that page (on it, e.g. after jumping the bookmark to where the
+    /// ebook is, or further on). Only a page that starts past the ebook's position is pushed.
+    /// Our own position never holds a page back.
     pub fn holds_back(&self, book: &Book, queued: u16) -> bool {
-        compare(queued, self.page(book), self.own) == Compared::EbookAhead
+        !self.own && self.page(book) >= queued
     }
 }
 
@@ -230,6 +252,10 @@ mod tests {
         assert_eq!(theirs.compare(&book, 144), Compared::InSync);
         assert_eq!(theirs.compare(&book, 145), Compared::PaperAhead, "read on past it on paper");
         assert!(!theirs.holds_back(&book, 145));
+        // On its page (the bookmark jumped to where the ebook is) or a page short of it: pushing
+        // would move the ebook back to the start of the page.
+        assert!(theirs.holds_back(&book, 143) && theirs.holds_back(&book, 142));
+        assert!(!theirs.holds_back(&book, 144), "page 144 starts past the ebook's position");
     }
 
     #[test]

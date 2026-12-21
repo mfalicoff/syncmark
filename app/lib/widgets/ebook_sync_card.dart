@@ -169,30 +169,49 @@ class EbookSyncCard extends StatelessWidget {
           if (ebook.movedAt != null) _ago(ebook.movedAt!.toInt()),
         ].join(', ');
         detail = ['$ahead ${ahead == 1 ? 'page' : 'pages'} ahead', ?where, if (by.isNotEmpty) by].join(' · ');
+        // Less prominent: sending the paper page moves the ebook back (the screen confirms).
+        final sendInstead = TextButton(
+          key: const Key('ebook-send-instead'),
+          onPressed: onSendPage,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            foregroundColor: Palette.muted,
+            textStyle: geist(13, weight: FontWeight.w500),
+          ),
+          child: Text('Send page $page instead'),
+        );
         action = compact
             ? onFollow == null
-                  ? null
+                  ? _TextAction(key: const Key('ebook-send-instead'), label: 'Send $page', onPressed: onSendPage)
                   : _TextAction(key: const Key('ebook-follow'), label: 'Go to $ebookPage', onPressed: onFollow)
-            : onFollow == null
-            ? Text(
-                'Turn your SyncMark to page $ebookPage to carry on from there',
-                key: const Key('ebook-turn-bookmark'),
-                style: geist(13, color: Palette.violetText),
-              )
-            : SizedBox(
-                height: 44,
-                width: double.infinity,
-                child: FilledButton(
-                  key: const Key('ebook-follow'),
-                  onPressed: onFollow,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Palette.violet,
-                    foregroundColor: Palette.background,
-                    minimumSize: const Size.fromHeight(44),
-                    textStyle: geist(15, weight: FontWeight.w600),
-                  ),
-                  child: Text('Move bookmark to page $ebookPage'),
-                ),
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onFollow == null)
+                    Text(
+                      'Turn your SyncMark to page $ebookPage to carry on from there',
+                      key: const Key('ebook-turn-bookmark'),
+                      style: geist(13, color: Palette.violetText),
+                    )
+                  else
+                    SizedBox(
+                      height: 44,
+                      child: FilledButton(
+                        key: const Key('ebook-follow'),
+                        onPressed: onFollow,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Palette.violet,
+                          foregroundColor: Palette.background,
+                          minimumSize: const Size.fromHeight(44),
+                          textStyle: geist(15, weight: FontWeight.w600),
+                        ),
+                        child: Text('Move bookmark to page $ebookPage'),
+                      ),
+                    ),
+                  Align(alignment: Alignment.center, child: sendInstead),
+                ],
               );
       case EbookSyncStatus.failed:
         accent = Palette.error;
