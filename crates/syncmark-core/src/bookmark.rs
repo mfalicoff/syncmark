@@ -37,8 +37,10 @@ pub enum Input {
     /// ebook is, so it ignores this; the firmware, which keeps the companion's
     /// [`crate::protocol::RemotePage`]s, answers it with [`Input::GoTo`].
     Jump,
-    /// Turn straight to `page` of the current slot, as if the reader had turned there page by
-    /// page: the time on the current page is logged, the pages in between get none.
+    /// Move straight to `page` of the current slot (the ebook's page): a jump, not reading. The
+    /// time on the page left is logged and closed the way a sync closes it, so neither it nor
+    /// the pages skipped count as paper reading; the slot's page in the next Status frame is
+    /// `page`. See [`Bookmark::handle`].
     GoTo { page: u16 },
 }
 
@@ -251,24 +253,42 @@ impl<const N: usize> Bookmark<N> {
             }
             Input::SyncFailed => self.sync = SyncStatus::Failed,
             Input::Pair | Input::Jump => {}
-            Input::GoTo { page } => self.go_to(now_s, page),
+            Input::GoTo { page } => self.jump(now_s, page),
         }
         display.show(&self.screen());
     }
 
     fn turn(&mut self, now_s: u32, delta: i32) {
         let current = self.pages[self.slot as usize];
-        self.go_to(now_s, (current as i32 + delta).clamp(1, MAX_PAGE as i32) as u16);
-    }
-
-    fn go_to(&mut self, now_s: u32, page: u16) {
-        let current = self.pages[self.slot as usize];
-        let next = page.clamp(1, MAX_PAGE);
+        let next = (current as i32 + delta).clamp(1, MAX_PAGE as i32) as u16;
         if next == current {
             return;
         }
         self.close_interval(now_s);
         self.pages[self.slot as usize] = next;
+        self.sync = SyncStatus::Idle;
+    }
+
+    /// [`Input::GoTo`]. The companion counts an event's time as reading when the slot's next
+    /// event (or its page now) is a later page, spread over the pages up to there
+    /// (`syncmark_companion::reading`). A jump is not reading, so it ends the page left the way
+    /// a sync does: that page's time (even 0 s) as one event, then a 0 s event on the same page.
+    /// The same page twice reads as "ended by a sync", so no reading is credited to the page
+    /// left, to the pages skipped, or to a click burst before the jump (whose last event now
+    /// turns to the page left, not to the jump's target). The time stays in the log, not
+    /// counted as reading. The slot was read, so the companion pushes the new page.
+    fn jump(&mut self, now_s: u32, page: u16) {
+        let slot = self.slot;
+        let current = self.pages[usize::from(slot)];
+        let next = page.clamp(1, MAX_PAGE);
+        if next == current {
+            return;
+        }
+        let duration_s = now_s.saturating_sub(self.page_since_s);
+        self.push(PageEvent { slot, page: current, start_s: self.page_since_s, duration_s });
+        self.push(PageEvent { slot, page: current, start_s: now_s, duration_s: 0 });
+        self.page_since_s = now_s;
+        self.pages[usize::from(slot)] = next;
         self.sync = SyncStatus::Idle;
     }
 
@@ -664,22 +684,35 @@ mod tests {
     }
 
     #[test]
-    fn go_to_turns_straight_to_a_page_and_logs_only_the_page_left() {
+    fn go_to_jumps_and_closes_the_page_left_like_a_sync() {
         let (mut bm, mut d, mut l) = rig::<16>();
         bm.handle(Input::Up, 60, &mut d, &mut l);
         bm.handle(Input::GoTo { page: 143 }, 200, &mut d, &mut l);
         assert_eq!(bm.screen().page, 143);
         assert_eq!(bm.page_since_s(), 200);
+        // The page left (2) twice, as before a sync: its 140 s are logged but end on the same
+        // page, which the companion does not count as reading, nor pages 3..=142.
         assert_eq!(bm.pending(), &[
             PageEvent { slot: 0, page: 1, start_s: 0, duration_s: 60 },
             PageEvent { slot: 0, page: 2, start_s: 60, duration_s: 140 },
+            PageEvent { slot: 0, page: 2, start_s: 200, duration_s: 0 },
         ]);
         // Same page, or the bookmark-only Jump: nothing changes.
         bm.handle(Input::GoTo { page: 143 }, 300, &mut d, &mut l);
         bm.handle(Input::Jump, 300, &mut d, &mut l);
-        assert_eq!(bm.pending().len(), 2);
+        assert_eq!(bm.pending().len(), 3);
         assert_eq!(bm.page_since_s(), 200);
-        bm.handle(Input::GoTo { page: 60_000 }, 400, &mut d, &mut l);
+        // Right after a click (0 s on the page left), the page left is still closed twice.
+        bm.handle(Input::Up, 400, &mut d, &mut l);
+        bm.handle(Input::GoTo { page: 300 }, 400, &mut d, &mut l);
+        assert_eq!(&bm.pending()[3..], &[
+            PageEvent { slot: 0, page: 143, start_s: 200, duration_s: 200 },
+            PageEvent { slot: 0, page: 144, start_s: 400, duration_s: 0 },
+            PageEvent { slot: 0, page: 144, start_s: 400, duration_s: 0 },
+        ]);
+        // The Status frame carries the jump's page for the slot.
+        assert_eq!(bm.start_sync(500).status().pages[0], 300);
+        bm.handle(Input::GoTo { page: 60_000 }, 600, &mut d, &mut l);
         assert_eq!(bm.screen().page, MAX_PAGE);
     }
 }

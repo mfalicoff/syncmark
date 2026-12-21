@@ -12,6 +12,7 @@
 //! | `r<slot> <page>` | the phone's RemotePage for `slot` (0-based), as the BLE task delivers it |
 //! | `f` | a fake sync: exactly the events the BLE task sends the app for a sync with the bonded phone (searching, connected, start, RemotePage for slot 0 if `R<page>` set one, Ack), without the radio |
 //! | `R<page>` | the ebook page the next fake sync reports for slot 0 (0: none) |
+//! | `L` / `l` | the radio busy (searching) / off again, as the BLE task reports it, with nothing else |
 //!
 //! Only reads the USB-Serial-JTAG's OUT endpoint FIFO (two registers, no configuration), so the
 //! log output and esptool's reset into the ROM bootloader are untouched.
@@ -45,7 +46,7 @@ fn number(s: &[u8]) -> Option<u32> {
 pub async fn task() {
     let mut line = heapless::Vec::<u8, 32>::new();
     let mut fake_remote: u16 = 0;
-    info!("serial-keys: ready (n, p, b, j, r<slot> <page>, R<page>, f)");
+    info!("serial-keys: ready (n, p, b, j, r<slot> <page>, R<page>, f, L, l)");
     loop {
         while let Some(b) = read_byte() {
             if b != b'\n' && b != b'\r' {
@@ -69,6 +70,8 @@ pub async fn task() {
                     }
                 }
                 b'b' => EVENTS.send(AppEvent::Input(Input::NextSlot)).await,
+                b'L' => EVENTS.send(AppEvent::Link(Link::Searching)).await,
+                b'l' => EVENTS.send(AppEvent::Link(Link::Off)).await,
                 b'j' => EVENTS.send(AppEvent::Input(Input::Jump)).await,
                 b'r' => {
                     let text = core::str::from_utf8(rest).unwrap_or("");

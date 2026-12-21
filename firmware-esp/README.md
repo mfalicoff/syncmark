@@ -514,8 +514,9 @@ Do these in order. Each step names what to look for in `espflash monitor --chip 
   line from the USB serial port: `n` / `p` (next / previous page, `n12` twelve in a row), `b`
   (next book), `j` (jump), `r<slot> <page>` (a `RemotePage` from the phone), `R<page>` then `f`
   (a fake sync: the events the BLE task gives the app for a sync, in order and with a phone's
-  gaps, reporting the ebook at `<page>` for slot 0, without the radio). It only reads the
-  USB-Serial-JTAG's receive FIFO registers. Open the port without toggling DTR / RTS
+  gaps, reporting the ebook at `<page>` for slot 0, without the radio), `L` / `l` (the radio
+  busy / off, nothing else). It only reads the USB-Serial-JTAG's receive FIFO registers. Open
+  the port without toggling DTR / RTS
   (`stty -F /dev/ttyACM0 raw -echo -hupcl`, then `cat` it and `printf 'n\n' > /dev/ttyACM0`)
   and count the `display:` lines.
 - The nRF DK / EN04 builds and their Renode suites run unchanged (`firmware/README.md`).

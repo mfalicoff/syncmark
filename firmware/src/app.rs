@@ -117,6 +117,12 @@ pub async fn task(bookmark: &'static SharedBookmark, mut storage: Storage<Flash>
                 continue;
             }
             AppEvent::Input(Input::Jump) => {
+                // Not while the radio is busy: a jump clears the pairing screen (with its
+                // passkey) and moves the page under a running sync.
+                if status.link != Link::Off {
+                    info!("jump: ignored while the radio is busy");
+                    continue;
+                }
                 let bm = bookmark.lock().await;
                 let screen = bm.screen();
                 let ebook = status.ebook[usize::from(screen.slot)];
