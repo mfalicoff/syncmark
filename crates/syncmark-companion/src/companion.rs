@@ -146,7 +146,7 @@ impl Companion {
         *existing = book;
         if let Some(page) = current_page {
             let book = self.books[slot_i].as_ref().expect("checked above");
-            self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+            self.outbox.queue_progress(ProgressUpdate::for_page(book, page));
             self.last_pages[slot_i] = Some(page);
         }
         Ok(())
@@ -201,7 +201,7 @@ impl Companion {
             if !read[slot] || self.last_pages[slot] == Some(page) {
                 continue;
             }
-            self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+            self.outbox.queue_progress(ProgressUpdate::for_page(book, page));
             self.last_pages[slot] = Some(page);
             accepted.progress_queued.push(slot as u8);
         }
@@ -217,15 +217,37 @@ impl Companion {
         if self.last_pages[slot_i] == Some(page) {
             return false;
         }
-        self.outbox.queue_progress(ProgressUpdate { document: book.document.clone(), percentage: book.percentage(page), page });
+        self.outbox.queue_progress(ProgressUpdate::for_page(book, page));
         self.last_pages[slot_i] = Some(page);
         true
     }
 
-    /// Where BookOrbit says the slot's book is, as an approximate print page.
+    /// Queue `page` as progress for the slot's book even if it is the page last queued, e.g.
+    /// when the reader asks to send it again. Returns whether the slot has a book.
+    pub fn send_page(&mut self, slot: u8, page: u16) -> bool {
+        let slot_i = usize::from(slot);
+        let Some(book) = self.books.get(slot_i).and_then(Option::as_ref) else { return false };
+        self.outbox.queue_progress(ProgressUpdate::for_page(book, page));
+        self.last_pages[slot_i] = Some(page);
+        true
+    }
+
+    /// The bookmark was moved to `page` because BookOrbit already has the book there (the
+    /// ebook was ahead): remember it as sent, and drop progress still queued for the book, so
+    /// nothing moves the ebook back. Returns whether the slot has a book.
+    pub fn caught_up_with_remote(&mut self, slot: u8, page: u16) -> bool {
+        let slot_i = usize::from(slot);
+        let Some(book) = self.books.get(slot_i).and_then(Option::as_ref) else { return false };
+        self.outbox.remove_progress(&book.document);
+        self.last_pages[slot_i] = Some(page);
+        true
+    }
+
+    /// Where BookOrbit says the slot's book is, as an approximate print page: from the xpointer
+    /// KOReader or the web reader reported when the book has a layout (see [`Book::page_at_remote`]).
     pub fn remote_page<B: ProgressSync>(&self, slot: u8, backend: &mut B) -> Result<Option<u16>, SyncError> {
         let Some(book) = self.book(slot) else { return Ok(None) };
-        Ok(backend.pull_progress(&book.document)?.map(|p| book.page_at(p.percentage)))
+        Ok(backend.pull_progress(&book.document)?.map(|p| book.page_at_remote(p.percentage, p.progress.as_deref())))
     }
 }
 
@@ -362,11 +384,29 @@ mod tests {
     }
 
     #[test]
+    fn send_page_requeues_and_catching_up_drops_queued_progress() {
+        let mut c = Companion::default();
+        assert!(!c.send_page(0, 10) && !c.caught_up_with_remote(0, 10), "no book");
+        c.assign(0, Some(book(1)));
+        assert!(c.page_entered(0, 50));
+        c.outbox.flush(&mut MemoryBackend::default());
+        assert!(!c.page_entered(0, 50), "already sent");
+        assert!(c.send_page(0, 50), "sent again when asked");
+        assert_eq!(c.outbox.pending_progress()[0].page, 50);
+
+        // The ebook is at page 80: the reader moves the bookmark there; nothing is queued.
+        assert!(c.caught_up_with_remote(0, 80));
+        assert!(c.outbox.pending_progress().is_empty());
+        assert!(!c.page_entered(0, 80), "page 80 counts as sent");
+        assert!(c.page_entered(0, 81));
+    }
+
+    #[test]
     fn remote_page_maps_percentage_back_to_print_page() {
         let mut c = Companion::default();
         c.assign(0, Some(book(1)));
         let mut backend = MemoryBackend::default();
-        backend.push_progress(&ProgressUpdate { document: format!("{:032x}", 1), percentage: 0.5, page: 0 }).unwrap();
+        backend.push_progress(&ProgressUpdate { document: format!("{:032x}", 1), percentage: 0.5, page: 0, xpointer: None }).unwrap();
         assert_eq!(c.remote_page(0, &mut backend).unwrap(), Some(100));
         assert_eq!(c.remote_page(1, &mut backend).unwrap(), None);
     }

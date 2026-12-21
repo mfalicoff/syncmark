@@ -41,10 +41,20 @@ fn total_reading_seconds() -> i64 {
 
 /// Admin API: reading sessions BookOrbit derived for the test book.
 fn admin_sessions() -> serde_json::Value {
+    ureq::get(&format!("{}/api/v1/books/{}/sessions", env("BOOKORBIT_URL"), env("BOOK_BOOK_ID")))
+        .set("authorization", &format!("Bearer {}", admin_token()))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap()
+}
+
+/// The admin's access token for BookOrbit's own API.
+fn admin_token() -> &'static str {
     // BookOrbit allows 5 logins a minute, so log in once per test binary.
     static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let base = env("BOOKORBIT_URL");
-    let token = TOKEN.get_or_init(|| {
+    TOKEN.get_or_init(|| {
         ureq::post(&format!("{base}/api/v1/auth/login"))
             .send_json(serde_json::json!({"username": env("BOOKORBIT_ADMIN_USER"), "password": env("BOOKORBIT_ADMIN_PASSWORD")}))
             .expect("admin login (rate-limited to 5 a minute)")
@@ -53,13 +63,7 @@ fn admin_sessions() -> serde_json::Value {
             .as_str()
             .unwrap()
             .to_owned()
-    });
-    ureq::get(&format!("{base}/api/v1/books/{}/sessions", env("BOOK_BOOK_ID")))
-        .set("authorization", &format!("Bearer {token}"))
-        .call()
-        .unwrap()
-        .into_json()
-        .unwrap()
+    })
 }
 
 #[test]
@@ -144,18 +148,23 @@ fn firmware_state_machine_sync_reaches_bookorbit() {
     companion.assign(0, Some(book()));
     let accepted = companion.accept(&sync, boot + i64::from(sync_at));
     assert_eq!((accepted.battery_mv, accepted.ack), (Some(3810), 11));
+    // Pages 100-109 were read and turned (the reading policy counts a session up to the last
+    // page turned; page 110, still open at the sync, is not finished).
+    assert_eq!(accepted.stats_queued, 10);
+    let queued_seconds = companion.outbox.pending_seconds() as i64;
 
     let report = companion.outbox.flush(&mut client("syncmark-e2e-hardware"));
     assert!(report.error.is_none(), "{:?}", report.error);
     assert!(report.unmatched.is_empty());
-    assert_eq!((report.stats_sent, report.progress_sent), (11, 1));
+    assert_eq!((report.stats_sent, report.progress_sent), (10, 1));
 
     bm.handle(Input::Acked { count: accepted.ack }, sync_at + 1, &mut display, &mut link);
     assert!(bm.pending().is_empty());
 
     let remote = client("syncmark-e2e-hardware").pull_progress(&env("BOOK_HASH")).unwrap().unwrap();
     assert!((remote.percentage - 110.0 / f64::from(TOTAL_PAGES)).abs() < 1e-6, "{remote:?}");
-    assert_eq!(total_reading_seconds() - before, 10 * 120 + 30);
+    assert!((10 * 120..=10 * 120 + 30).contains(&queued_seconds), "about ten pages at 120 s: {queued_seconds}");
+    assert_eq!(total_reading_seconds() - before, queued_seconds, "BookOrbit recorded exactly what was queued");
 }
 
 /// Frames the Renode simulation of the real firmware logged (`firmware/renode/export_frames.robot`).
@@ -196,18 +205,21 @@ fn renode_firmware_sync_reaches_bookorbit() {
     let mut companion = Companion::default();
     companion.assign(0, Some(book()));
     let accepted = companion.accept(&sync, now());
-    assert_eq!((accepted.ack, accepted.stats_queued), (13, 13));
+    // Pages 1-12 were turned; page 13 is still open at the sync (see the reading policy).
+    assert_eq!((accepted.ack, accepted.stats_queued), (13, 12));
+    let queued_seconds = companion.outbox.pending_seconds() as i64;
 
     let mut c = client("syncmark-e2e-renode");
     let report = companion.outbox.flush(&mut c);
     assert!(report.error.is_none(), "{:?}", report.error);
     assert!(report.unmatched.is_empty());
-    assert_eq!((report.stats_sent, report.progress_sent), (13, 1));
+    assert_eq!((report.stats_sent, report.progress_sent), (12, 1));
     let remote = c.pull_progress(&env("BOOK_HASH")).unwrap().unwrap();
     assert!((remote.percentage - 13.0 / f64::from(TOTAL_PAGES)).abs() < 1e-6, "{remote:?}");
     let logged: i64 = sync.events.iter().map(|e| i64::from(e.duration_s)).sum();
     assert!((255..=265).contains(&logged), "about 13 pages at 20 s of virtual time, got {logged}");
-    assert_eq!(total_reading_seconds() - before, logged, "BookOrbit recorded exactly what the firmware logged");
+    assert!((logged - 25..=logged).contains(&queued_seconds), "the firmware's time up to the last page turn: {queued_seconds} of {logged}");
+    assert_eq!(total_reading_seconds() - before, queued_seconds, "BookOrbit recorded exactly what was queued");
 }
 
 /// A paper edition whose story is pages 11-250 of 320, against an ebook with a long foreword
@@ -239,7 +251,7 @@ fn story_mapping_puts_the_end_of_the_story_in_the_last_chapter() {
     assert_eq!(mapped.percentage(11), first.start, "chapter 1 starts on page 11");
 
     let mut c = c;
-    c.push_progress(&ProgressUpdate { document: env("LOPSIDED_HASH"), percentage: story, page: 250 }).unwrap();
+    c.push_progress(&ProgressUpdate { document: env("LOPSIDED_HASH"), percentage: story, page: 250, xpointer: None }).unwrap();
     assert_eq!(mapped.page_at(c.pull_progress(&env("LOPSIDED_HASH")).unwrap().unwrap().percentage), 250);
 }
 
@@ -353,4 +365,106 @@ fn covers_come_from_the_catalog_and_revalidate_with_the_etag() {
 
     let lopsided: i64 = env("LOPSIDED_BOOK_ID").parse().unwrap();
     assert_eq!(c.cover(lopsided, None).unwrap(), Cover::NoCover);
+}
+
+/// "SyncMark Long Chapters" (`make_epub.sh long`): 8 chapters of 30-200 numbered paragraphs, the
+/// even ones heavy with markup. Its paper edition is set up with nothing but its page count.
+const LONG_PAPER_PAGES: u16 = 96;
+/// In the middle of chapter 4 (200 paragraphs) of the paper edition.
+const MID_CHAPTER_PAGE: u16 = 41;
+/// The paragraph of chapter 4 that page starts in, which the web reader must show
+/// (`reader_position.py --book LONG --expect-chapter 4 --expect-paragraph 119`).
+const MID_CHAPTER_PARAGRAPH: u32 = 119;
+
+fn long_book() -> (syncmark_companion::layout::TextLayout, Book) {
+    let epub = client("syncmark-e2e-long").download(&env("LONG_DOWNLOAD")).unwrap();
+    let layout = syncmark_companion::epub::layout(&epub).unwrap();
+    let book = Book::new(&env("LONG_HASH"), "SyncMark Long Chapters", LONG_PAPER_PAGES).unwrap().with_layout(layout.clone());
+    (layout, book)
+}
+
+/// `/body/DocFragment[5]/body/div/div/p[119]` -> (5, 119).
+fn fragment_and_paragraph(xpointer: &str) -> (u32, u32) {
+    let fragment = xpointer.split("DocFragment[").nth(1).and_then(|r| r.split(']').next()).unwrap().parse().unwrap();
+    let paragraph = xpointer.rsplit("/p[").next().and_then(|r| r.strip_suffix(']')).map_or(1, |n| n.parse().unwrap());
+    (fragment, paragraph)
+}
+
+/// A page in the middle of a chapter is sent with an xpointer to its paragraph: BookOrbit keeps
+/// it for KOReader and turns it into the web reader's position. `reader_position.py --book LONG
+/// --expect-chapter 4 --expect-paragraph 119` then checks the web reader opens on that
+/// paragraph, not at the chapter's start.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up); e2e/run.sh runs it before a web reader check"]
+fn mid_chapter_page_carries_an_xpointer_to_its_paragraph() {
+    let (layout, book) = long_book();
+    let position = book.position(MID_CHAPTER_PAGE);
+    let xpointer = position.xpointer.clone().expect("an xpointer");
+    // Chapter 4 is the 5th spine document (after the title page).
+    assert_eq!(fragment_and_paragraph(&xpointer), (5, MID_CHAPTER_PARAGRAPH), "{xpointer}");
+    assert_eq!(xpointer, format!("/body/DocFragment[5]/body/div/div/p[{MID_CHAPTER_PARAGRAPH}]"));
+
+    // By file size alone (the old mapping), the heavy markup of chapters 2 and 4 moves pages
+    // by several pages' worth of text.
+    let by_size = Book::new(&env("LONG_HASH"), "SyncMark Long Chapters", LONG_PAPER_PAGES).unwrap();
+    let page_chars = layout.total_chars() as f64 / f64::from(LONG_PAPER_PAGES);
+    let apart = (1..=LONG_PAPER_PAGES)
+        .map(|p| (layout.chars_at(by_size.percentage(p)) - layout.chars_at(book.percentage(p))).abs() / page_chars)
+        .fold(0.0, f64::max);
+    assert!(apart > 4.0, "file sizes and text disagree by {apart:.1} pages at most");
+    let elsewhere = layout.xpointer_at(layout.chars_at(by_size.percentage(MID_CHAPTER_PAGE))).unwrap();
+    println!("page {MID_CHAPTER_PAGE}: by text {xpointer}, by file size {elsewhere}; the two differ by up to {apart:.1} pages");
+
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book.clone()));
+    assert!(companion.page_entered(0, MID_CHAPTER_PAGE));
+    let mut c = client("syncmark-e2e-long");
+    let report = companion.outbox.flush(&mut c);
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(report.progress_sent, 1);
+
+    let remote = c.pull_progress(&env("LONG_HASH")).unwrap().unwrap();
+    assert_eq!(remote.progress.as_deref(), Some(xpointer.as_str()), "KOReader is handed the xpointer");
+    assert!((remote.percentage - position.percentage).abs() < 1e-6, "{remote:?}");
+    assert_eq!(companion.remote_page(0, &mut c).unwrap(), Some(MID_CHAPTER_PAGE), "and it comes back as the page");
+}
+
+/// The reverse: the reader moves on in BookOrbit's web reader (its save is simulated through
+/// BookOrbit's API, as the reader sends it: a CFI and its own percentage). KOReader sync then
+/// reports the place as an xpointer BookOrbit converted from the CFI, and SyncMark shows the
+/// paper page it is on.
+#[test]
+#[ignore = "needs a running BookOrbit (e2e/bookorbit.sh up); e2e/run.sh runs it after the web reader check"]
+fn web_reader_place_comes_back_as_the_paper_page() {
+    let (layout, book) = long_book();
+    // Chapter 6 (spine item 7), paragraph 75: html > body (/4) > div (/2) > div (/4) > p (/150).
+    let cfi = "epubcfi(/6/14!/4/2/4/150)";
+    let paragraph = layout.chars_of_xpointer("/body/DocFragment[7]/body/div/div/p[75]").unwrap();
+    // The web reader's own percentage for that place, as it would report it.
+    let percentage = layout.fraction_at(paragraph);
+    ureq::post(&format!("{}/api/v1/books/files/{}/progress", env("BOOKORBIT_URL"), env("LONG_FILE_ID")))
+        .set("authorization", &format!("Bearer {}", admin_token()))
+        .send_json(serde_json::json!({"cfi": cfi, "percentage": percentage * 100.0}))
+        .unwrap();
+
+    let mut c = client("syncmark-e2e-long");
+    let remote = c.pull_progress(&env("LONG_HASH")).unwrap().unwrap();
+    assert_eq!(
+        (remote.device.as_deref(), remote.progress.as_deref()),
+        (Some("web"), Some("/body/DocFragment[7]/body/div/div/p[75]")),
+        "{remote:?}"
+    );
+
+    let mut companion = Companion::default();
+    companion.assign(0, Some(book.clone()));
+    let page = companion.remote_page(0, &mut c).unwrap().unwrap();
+    // The paper page whose text holds that paragraph's start.
+    let start = |p: u16| layout.chars_at(book.percentage(p));
+    assert!(
+        start(page) <= paragraph + 1.0 && paragraph < start(page + 1),
+        "page {page}: {} .. {} vs {paragraph}",
+        start(page),
+        start(page + 1)
+    );
+    println!("the web reader's place (chapter 6, paragraph 75) is paper page {page}");
 }

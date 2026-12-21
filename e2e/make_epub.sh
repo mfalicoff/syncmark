@@ -3,6 +3,10 @@
 #   make_epub.sh OUT.epub            # "SyncMark Test Book": 30 equal chapters and a cover
 #   make_epub.sh OUT.epub lopsided   # "SyncMark Lopsided Edition": a long foreword, 20 chapters,
 #                                    # then long notes and an appendix (for story mapping tests)
+#   make_epub.sh OUT.epub long       # "SyncMark Long Chapters": 8 chapters of 30-200 numbered
+#                                    # paragraphs inside nested divs; the even chapters carry
+#                                    # heavy inline markup, so file size and text amount differ
+#                                    # (for mid-chapter position tests)
 set -euo pipefail
 out=$(realpath -m "$1")
 kind=${2:-even}
@@ -18,6 +22,16 @@ if [ "$kind" = lopsided ]; then
   sections+=("title|Title Page|1" "foreword|Foreword|36")
   for n in $(seq 1 20); do sections+=("$(printf 'ch%02d' "$n")|Chapter $n|12"); done
   sections+=("notes|Notes|60" "appendix|Appendix|36")
+elif [ "$kind" = long ]; then
+  title="SyncMark Long Chapters"
+  uid="urn:uuid:5b1d0000-6a1f-4c3e-9c2b-53796e634d6d"
+  sections+=("title|Title Page|1")
+  n=0
+  for paragraphs in 40 120 60 200 30 150 80 100; do
+    n=$((n + 1))
+    sections+=("$(printf 'ch%02d' "$n")|Chapter $n|$paragraphs")
+  done
+  sections+=("notes|Notes|40")
 else
   title="SyncMark Test Book"
   uid="urn:uuid:5b1d0000-6a1f-4c3e-9c2b-53796e634d6b"
@@ -59,16 +73,30 @@ PNG
   manifest+='<item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>'
   cover_meta='<meta name="cover" content="cover-image"/>'
 fi
+text="SyncMark test text: the quick brown fox jumps over the lazy dog while the bookmark counts pages, one press at a time, and the reader keeps reading until the chapter ends."
+# The long book's even chapters wrap every word in a styled span, as converted ebooks often do:
+# several times the bytes for the same text.
+heavy_text=$(sed -E 's#([^ ]+)#<span class="w">\1</span>#g' <<<"$text")
 for section in "${sections[@]}"; do
   IFS='|' read -r id heading paragraphs <<<"$section"
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
     echo '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
-    echo "<head><title>$heading</title></head><body><h1>$heading</h1>"
-    for p in $(seq 1 "$paragraphs"); do
-      echo "<p>$heading, paragraph $p. SyncMark test text: the quick brown fox jumps over the lazy dog while the bookmark counts pages, one press at a time, and the reader keeps reading until the chapter ends.</p>"
-    done
-    echo '</body></html>'
+    if [ "$kind" = long ]; then
+      body=$text
+      case $id in ch02|ch04|ch06|ch08) body=$heavy_text ;; esac
+      echo "<head><title>$heading</title></head><body><div class=\"chapter\"><h1>$heading</h1><div class=\"text\">"
+      for p in $(seq 1 "$paragraphs"); do
+        echo "<p><em>$heading, paragraph $p.</em> $body</p>"
+      done
+      echo '</div></div></body></html>'
+    else
+      echo "<head><title>$heading</title></head><body><h1>$heading</h1>"
+      for p in $(seq 1 "$paragraphs"); do
+        echo "<p>$heading, paragraph $p. $text</p>"
+      done
+      echo '</body></html>'
+    fi
   } > "OEBPS/$id.xhtml"
   manifest+="<item id=\"$id\" href=\"$id.xhtml\" media-type=\"application/xhtml+xml\"/>"
   spine+="<itemref idref=\"$id\"/>"

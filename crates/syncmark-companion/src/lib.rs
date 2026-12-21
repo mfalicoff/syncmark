@@ -9,6 +9,7 @@ pub mod bookorbit;
 pub mod companion;
 pub mod epub;
 pub mod koreader_hash;
+pub mod layout;
 pub mod outbox;
 pub mod reading;
 pub mod virtual_bookmark;

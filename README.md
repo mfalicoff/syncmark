@@ -38,21 +38,38 @@ On a podman host the dev shell points `DOCKER_HOST` at the podman socket for tes
 All calls use the KOReader sync login from BookOrbit (Settings > KOReader), under
 `<server>/api/v1/koreader`:
 
-- `PUT syncs/progress`: position as a percentage of the print edition (`progress` is omitted).
-- `GET syncs/progress/:document`: pull the ebook/audiobook position back as an approximate page.
+- `PUT syncs/progress`: the paper page's place in the ebook: `percentage` in BookOrbit's units
+  (file size, as its web reader measures), and as `progress` a KOReader xpointer to the paragraph
+  the page starts in. BookOrbit turns the xpointer into the web reader's exact position and hands
+  it to KOReader, which ignores the percentage for EPUBs. Books set up before SyncMark read the
+  ebook's text send the percentage only.
+- `GET syncs/progress/:document`: pull the ebook/audiobook position back as an approximate page,
+  from the xpointer KOReader or the web reader reported when there is one.
 - `POST plugin/page-stats`: per-page reading time. This is BookOrbit's private interface for its
   own KOReader plugin, so pin the BookOrbit version.
 
 Books are identified by the kosync document hash (KOReader's partial MD5 of the file).
 
-Editions differ, so a book can be lined up by its story: the paper pages where the first chapter
-starts and the last chapter ends are mapped onto the same chapters in the ebook, read from the
-EPUB's table of contents (`crates/syncmark-companion/src/epub.rs`). Front and back matter map onto
-their counterparts, so extra forewords, notes or appendices in either edition don't skew the
-position. Without it, pages map proportionally. Chapters are not the same length in every edition
-either, so "Adjust sync" in the app adds checkpoints in the middle of the book ("page 187 is where
-chapter 12 starts"); the mapping runs straight through each one, and saving sends the corrected
-position for the current page to BookOrbit.
+Pages map onto the ebook by its text. When the book is set up, the app reads the EPUB
+(`crates/syncmark-companion/src/epub.rs`): how many characters each spine document holds, where
+its paragraphs start, and where chapters start (from the table of contents). A printed page
+holds about the same amount of text throughout, and every chapter starts on a fresh page, so
+each chapter gets the whole number of pages its text needs (allowing for a partly blank first
+page), and the pages left over go to the fullest ones (`crates/syncmark-companion/src/book.rs`,
+`layout.rs`). The page count alone is enough. Mapping by file size instead, as before, put pages
+up to 24 pages off in a test book whose chapters differ in markup. By text, pages land under a
+page from their place in a simulated paper edition on average, and at most two pages off (three
+in a book of 120 very short chapters): which chapters need a page more or less depends on the
+edition's exact typesetting.
+
+Editions differ, so a book can also be lined up by its story: the paper pages where the first
+chapter starts and the last chapter ends are mapped onto the same chapters in the ebook. Front and
+back matter map onto their counterparts, so extra forewords, notes or appendices in either
+edition don't skew the position. Chapters are not the same length in every edition either, so
+"Adjust sync" in the app adds checkpoints in the middle of the book ("page 187 is where chapter 12
+starts"); the mapping runs through each one exactly, and saving sends the corrected position for
+the current page to BookOrbit. Books without the ebook's text (no download link, or set up
+before it was read) map linearly by file size between those points.
 
 Reading time counts paper reading only: the gap between page turns, dropping gaps under 3 s
 (flicking) and capping gaps at 10 min (bookmark left open). Progress is pushed only for slots read
