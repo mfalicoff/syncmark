@@ -17,6 +17,8 @@ struct ReadingActivityAttributes: ActivityAttributes {
         var pageStart: Date
         /// Page times and positions waiting to be sent to BookOrbit.
         var pending: Int
+        /// The page against the ebook in BookOrbit, e.g. "In sync with the ebook"; nil when unknown.
+        var syncText: String?
     }
 }
 

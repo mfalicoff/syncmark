@@ -23,30 +23,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.portManager,
   });
 
-  CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_SyncMarkAppPtr => wire
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp;
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_SyncMarkAppPtr =>
+      wire.rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
-  SyncMarkApp
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  SyncMarkApp dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     dynamic raw,
   );
 
   @protected
-  SyncMarkApp
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  SyncMarkApp dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     dynamic raw,
   );
 
   @protected
-  SyncMarkApp
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
-    dynamic raw,
-  );
+  SyncMarkApp dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -91,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorySetup dco_decode_box_autoadd_story_setup(dynamic raw);
 
   @protected
+  SyncProblem dco_decode_box_autoadd_sync_problem(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -113,6 +110,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EbookOutline dco_decode_ebook_outline(dynamic raw);
+
+  @protected
+  EbookState dco_decode_ebook_state(dynamic raw);
+
+  @protected
+  EbookView dco_decode_ebook_view(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -181,9 +184,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HardwareStatus? dco_decode_opt_box_autoadd_hardware_status(dynamic raw);
 
   @protected
-  HardwareSyncSummary? dco_decode_opt_box_autoadd_hardware_sync_summary(
-    dynamic raw,
-  );
+  HardwareSyncSummary? dco_decode_opt_box_autoadd_hardware_sync_summary(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -196,6 +197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StorySetup? dco_decode_opt_box_autoadd_story_setup(dynamic raw);
+
+  @protected
+  SyncProblem? dco_decode_opt_box_autoadd_sync_problem(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
@@ -219,6 +223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorySetup dco_decode_story_setup(dynamic raw);
 
   @protected
+  SyncProblem dco_decode_sync_problem(dynamic raw);
+
+  @protected
   SyncResult dco_decode_sync_result(dynamic raw);
 
   @protected
@@ -240,20 +247,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  SyncMarkApp
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  SyncMarkApp sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SseDeserializer deserializer,
   );
 
   @protected
-  SyncMarkApp
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  SyncMarkApp sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SseDeserializer deserializer,
   );
 
   @protected
-  SyncMarkApp
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  SyncMarkApp sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SseDeserializer deserializer,
   );
 
@@ -270,9 +274,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  BookSettings sse_decode_box_autoadd_book_settings(
-    SseDeserializer deserializer,
-  );
+  BookSettings sse_decode_box_autoadd_book_settings(SseDeserializer deserializer);
 
   @protected
   Connection sse_decode_box_autoadd_connection(SseDeserializer deserializer);
@@ -284,14 +286,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
-  HardwareStatus sse_decode_box_autoadd_hardware_status(
-    SseDeserializer deserializer,
-  );
+  HardwareStatus sse_decode_box_autoadd_hardware_status(SseDeserializer deserializer);
 
   @protected
-  HardwareSyncSummary sse_decode_box_autoadd_hardware_sync_summary(
-    SseDeserializer deserializer,
-  );
+  HardwareSyncSummary sse_decode_box_autoadd_hardware_sync_summary(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -304,6 +302,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StorySetup sse_decode_box_autoadd_story_setup(SseDeserializer deserializer);
+
+  @protected
+  SyncProblem sse_decode_box_autoadd_sync_problem(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
@@ -330,6 +331,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EbookOutline sse_decode_ebook_outline(SseDeserializer deserializer);
 
   @protected
+  EbookState sse_decode_ebook_state(SseDeserializer deserializer);
+
+  @protected
+  EbookView sse_decode_ebook_view(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
@@ -339,9 +346,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HardwareStatus sse_decode_hardware_status(SseDeserializer deserializer);
 
   @protected
-  HardwareSyncSummary sse_decode_hardware_sync_summary(
-    SseDeserializer deserializer,
-  );
+  HardwareSyncSummary sse_decode_hardware_sync_summary(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_16(SseDeserializer deserializer);
@@ -356,17 +361,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
-  List<CatalogEntry> sse_decode_list_catalog_entry(
-    SseDeserializer deserializer,
-  );
+  List<CatalogEntry> sse_decode_list_catalog_entry(SseDeserializer deserializer);
 
   @protected
   List<Checkpoint> sse_decode_list_checkpoint(SseDeserializer deserializer);
 
   @protected
-  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
-    SseDeserializer deserializer,
-  );
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<OutlineItem> sse_decode_list_outline_item(SseDeserializer deserializer);
@@ -390,43 +391,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
-  BookSettings? sse_decode_opt_box_autoadd_book_settings(
-    SseDeserializer deserializer,
-  );
+  BookSettings? sse_decode_opt_box_autoadd_book_settings(SseDeserializer deserializer);
 
   @protected
-  DeviceView? sse_decode_opt_box_autoadd_device_view(
-    SseDeserializer deserializer,
-  );
+  DeviceView? sse_decode_opt_box_autoadd_device_view(SseDeserializer deserializer);
 
   @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
-  HardwareStatus? sse_decode_opt_box_autoadd_hardware_status(
-    SseDeserializer deserializer,
-  );
+  HardwareStatus? sse_decode_opt_box_autoadd_hardware_status(SseDeserializer deserializer);
 
   @protected
-  HardwareSyncSummary? sse_decode_opt_box_autoadd_hardware_sync_summary(
-    SseDeserializer deserializer,
-  );
+  HardwareSyncSummary? sse_decode_opt_box_autoadd_hardware_sync_summary(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
-  SessionView? sse_decode_opt_box_autoadd_session_view(
-    SseDeserializer deserializer,
-  );
+  SessionView? sse_decode_opt_box_autoadd_session_view(SseDeserializer deserializer);
 
   @protected
   SlotBook? sse_decode_opt_box_autoadd_slot_book(SseDeserializer deserializer);
 
   @protected
-  StorySetup? sse_decode_opt_box_autoadd_story_setup(
-    SseDeserializer deserializer,
-  );
+  StorySetup? sse_decode_opt_box_autoadd_story_setup(SseDeserializer deserializer);
+
+  @protected
+  SyncProblem? sse_decode_opt_box_autoadd_sync_problem(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
@@ -450,6 +442,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorySetup sse_decode_story_setup(SseDeserializer deserializer);
 
   @protected
+  SyncProblem sse_decode_sync_problem(SseDeserializer deserializer);
+
+  @protected
   SyncResult sse_decode_sync_result(SseDeserializer deserializer);
 
   @protected
@@ -468,28 +463,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_AnyhowException(
-    AnyhowException self,
-    SseSerializer serializer,
-  );
+  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
 
   @protected
-  void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  void sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SyncMarkApp self,
     SseSerializer serializer,
   );
 
   @protected
-  void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SyncMarkApp self,
     SseSerializer serializer,
   );
 
   @protected
-  void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     SyncMarkApp self,
     SseSerializer serializer,
   );
@@ -507,61 +496,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_book_settings(
-    BookSettings self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_book_settings(BookSettings self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_connection(
-    Connection self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_connection(Connection self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_device_view(
-    DeviceView self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_device_view(DeviceView self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_hardware_status(
-    HardwareStatus self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_hardware_status(HardwareStatus self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_hardware_sync_summary(
-    HardwareSyncSummary self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_hardware_sync_summary(HardwareSyncSummary self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_i_64(
-    PlatformInt64 self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_session_view(
-    SessionView self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_session_view(SessionView self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_slot_book(
-    SlotBook self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_slot_book(SlotBook self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_story_setup(
-    StorySetup self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_story_setup(StorySetup self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sync_problem(SyncProblem self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
@@ -588,22 +553,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ebook_outline(EbookOutline self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ebook_state(EbookState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ebook_view(EbookView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_frame_outcome(FrameOutcome self, SseSerializer serializer);
 
   @protected
-  void sse_encode_hardware_status(
-    HardwareStatus self,
-    SseSerializer serializer,
-  );
+  void sse_encode_hardware_status(HardwareStatus self, SseSerializer serializer);
 
   @protected
-  void sse_encode_hardware_sync_summary(
-    HardwareSyncSummary self,
-    SseSerializer serializer,
-  );
+  void sse_encode_hardware_sync_summary(HardwareSyncSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_16(int self, SseSerializer serializer);
@@ -618,118 +583,70 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_catalog_entry(
-    List<CatalogEntry> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_catalog_entry(List<CatalogEntry> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_checkpoint(
-    List<Checkpoint> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_checkpoint(List<Checkpoint> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_list_prim_u_8_strict(
-    List<Uint8List> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_list_prim_u_8_strict(List<Uint8List> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_outline_item(
-    List<OutlineItem> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_outline_item(List<OutlineItem> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_i_64_strict(
-    Int64List self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_prim_i_64_strict(Int64List self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_u_16_strict(
-    Uint16List self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_prim_u_16_strict(Uint16List self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_u_8_strict(
-    Uint8List self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_slot_summary(
-    List<SlotSummary> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_slot_summary(List<SlotSummary> self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_book_settings(
-    BookSettings? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_book_settings(BookSettings? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_device_view(
-    DeviceView? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_device_view(DeviceView? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_hardware_status(
-    HardwareStatus? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_hardware_status(HardwareStatus? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_hardware_sync_summary(
-    HardwareSyncSummary? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_hardware_sync_summary(HardwareSyncSummary? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_i_64(
-    PlatformInt64? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_session_view(
-    SessionView? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_session_view(SessionView? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_slot_book(
-    SlotBook? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_slot_book(SlotBook? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_story_setup(
-    StorySetup? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_box_autoadd_story_setup(StorySetup? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_sync_problem(SyncProblem? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_list_prim_u_8_strict(
-    Uint8List? self,
-    SseSerializer serializer,
-  );
+  void sse_encode_opt_list_prim_u_8_strict(Uint8List? self, SseSerializer serializer);
 
   @protected
   void sse_encode_outline_item(OutlineItem self, SseSerializer serializer);
@@ -745,6 +662,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_story_setup(StorySetup self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_problem(SyncProblem self, SseSerializer serializer);
 
   @protected
   void sse_encode_sync_result(SyncResult self, SseSerializer serializer);
@@ -770,21 +690,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
 
-  void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  void rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     int ptr,
   ) => wasmModule
-      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
-        ptr,
-      );
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(ptr);
 
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
+  void rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
     int ptr,
   ) => wasmModule
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
-        ptr,
-      );
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(ptr);
 }
 
 @JS('wasm_bindgen')
@@ -794,12 +708,8 @@ external RustLibWasmModule get wasmModule;
 @anonymous
 extension type RustLibWasmModule._(JSObject _) implements JSObject {
   external void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
-    int ptr,
-  );
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(int ptr);
 
   external void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(
-    int ptr,
-  );
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSyncMarkApp(int ptr);
 }

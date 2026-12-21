@@ -2,7 +2,9 @@
 //!
 //! Routes (under `<server>/api/v1/koreader`, all authenticated with `x-auth-user` / `x-auth-key`):
 //! - `GET  users/auth`
-//! - `PUT  syncs/progress` — `percentage` is required, `progress` (an xpointer or page) is optional
+//! - `PUT  syncs/progress` — `percentage` is required, `progress` (an xpointer or page) is optional;
+//!   BookOrbit converts an EPUB xpointer to the web reader's position (a CFI) and hands it to
+//!   KOReader as is; without one, KOReader is told `progress: ""` and its kosync plugin stays put
 //! - `GET  syncs/progress/:document` — `{}` when nothing is stored
 //! - `POST plugin/page-stats` — per-page reading time; the server de-duplicates, so retries are safe
 //!
@@ -29,6 +31,19 @@ pub struct ProgressUpdate {
     /// Print page, kept locally for display; it is not sent as kosync `progress`, because
     /// KOReader reads that field as an xpointer for EPUBs.
     pub page: u16,
+    /// A KOReader xpointer to the place in the EPUB, sent as kosync `progress`: KOReader jumps
+    /// to it (it ignores the percentage for EPUBs) and BookOrbit's web reader opens there.
+    /// Without one only the percentage is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpointer: Option<String>,
+}
+
+impl ProgressUpdate {
+    /// Where `page` is in `book`.
+    pub fn for_page(book: &crate::Book, page: u16) -> Self {
+        let position = book.position(page);
+        Self { document: book.document.clone(), percentage: position.percentage, page, xpointer: position.xpointer }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -203,6 +218,27 @@ impl BookOrbitClient {
         Ok(bytes)
     }
 
+    /// The first `len` bytes of a catalog file, to tell its format before downloading all of it
+    /// (asked as a range; the rest is not read if the server sends the whole file).
+    pub fn download_head(&self, download_url: &str, len: usize) -> Result<Vec<u8>, SyncError> {
+        if !download_url.starts_with("/api/v1/koreader/") {
+            return Err(SyncError::Decode(format!("unexpected download path {download_url}")));
+        }
+        let request = self
+            .agent
+            .get(&format!("{}{download_url}", self.server))
+            .timeout(Duration::from_secs(20))
+            .set("range", &format!("bytes=0-{}", len.saturating_sub(1)))
+            .set("x-auth-user", &self.credentials.username)
+            .set("x-auth-key", &self.credentials.key);
+        let response = self.call(request.call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::take(response.into_reader(), len as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| SyncError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
     /// The cover of catalog book `book_id` ([`CatalogBook::id`]). With the `etag` of a cached
     /// copy, BookOrbit answers [`Cover::NotModified`] when it has not changed.
     pub fn cover(&self, book_id: i64, etag: Option<&str>) -> Result<Cover, SyncError> {
@@ -295,12 +331,15 @@ impl CatalogBook {
 
 impl ProgressSync for BookOrbitClient {
     fn push_progress(&mut self, update: &ProgressUpdate) -> Result<(), SyncError> {
-        let body = json!({
+        let mut body = json!({
             "document": update.document,
             "percentage": update.percentage,
             "device": self.device.name,
             "device_id": self.device.id,
         });
+        if let Some(xpointer) = &update.xpointer {
+            body["progress"] = json!(xpointer);
+        }
         self.call(self.request("PUT", "syncs/progress").send_json(body)).map(drop)
     }
 
@@ -362,7 +401,7 @@ impl ProgressSync for MemoryBackend {
         Ok(self.progress.get(document).map(|p| RemoteProgress {
             document: p.document.clone(),
             percentage: p.percentage,
-            progress: None,
+            progress: p.xpointer.clone(),
             device: None,
             device_id: None,
             timestamp: None,
@@ -421,8 +460,36 @@ mod tests {
             })))
             .with_body(format!(r#"{{"document":"{DOC}","timestamp":1797446896}}"#))
             .create();
-        client(&server).push_progress(&ProgressUpdate { document: DOC.into(), percentage: 0.25, page: 100 }).unwrap();
+        client(&server).push_progress(&ProgressUpdate { document: DOC.into(), percentage: 0.25, page: 100, xpointer: None }).unwrap();
         m.assert();
+    }
+
+    #[test]
+    fn pushes_the_xpointer_as_progress() {
+        let mut server = Server::new();
+        let m = authed(server.mock("PUT", "/api/v1/koreader/syncs/progress"))
+            .match_body(Matcher::Json(json!({
+                "document": DOC, "percentage": 0.25, "progress": "/body/DocFragment[5]/body/div/p[12]",
+                "device": "SyncMark", "device_id": "sm-test-1"
+            })))
+            .with_body(format!(r#"{{"document":"{DOC}","timestamp":1797446896}}"#))
+            .create();
+        let update = ProgressUpdate {
+            document: DOC.into(),
+            percentage: 0.25,
+            page: 100,
+            xpointer: Some("/body/DocFragment[5]/body/div/p[12]".into()),
+        };
+        client(&server).push_progress(&update).unwrap();
+        m.assert();
+    }
+
+    #[test]
+    fn saved_updates_without_an_xpointer_still_load() {
+        let old = format!(r#"{{"document":"{DOC}","percentage":0.5,"page":3}}"#);
+        let update: ProgressUpdate = serde_json::from_str(&old).unwrap();
+        assert_eq!(update.xpointer, None);
+        assert_eq!(serde_json::to_string(&update).unwrap(), old, "nothing new written without one");
     }
 
     #[test]

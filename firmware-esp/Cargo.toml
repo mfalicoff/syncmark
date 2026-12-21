@@ -56,6 +56,10 @@ nb = "1"
 static_cell = "2"
 heapless = "0.9"
 
+[features]
+# TEST HOOK, off by default: drive the bookmark over the USB serial port (src/serialkeys.rs).
+serial-keys = []
+
 [lints.rust]
 # The shared nRF modules mention the nRF crate's features (`sim`, `rtt`, `usb`) in cfg attributes.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sim", "rtt", "usb"))'] }

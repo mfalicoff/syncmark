@@ -15,6 +15,9 @@
 //!
 //! - Ack (`kind = 3`): `count u16`: the companion stored the first `count` events.
 //! - SyncFailed (`kind = 4`): no body; the companion could not take the sync.
+//!
+//! Before that answer it may write, per slot, a [`Title`] (`kind = 5`) and a [`RemotePage`]
+//! (`kind = 6`: `slot u8, page u16`, where the ebook is, as a paper page; 0 = unknown).
 
 use crate::SLOTS;
 use crate::bookmark::{Input, PageEvent};
@@ -28,6 +31,7 @@ const KIND_EVENTS: u8 = 2;
 const KIND_ACK: u8 = 3;
 const KIND_SYNC_FAILED: u8 = 4;
 const KIND_TITLE: u8 = 5;
+const KIND_REMOTE_PAGE: u8 = 6;
 const EVENT_LEN: usize = 11;
 const EVENTS_HEADER: usize = 3;
 pub const EVENTS_PER_FRAME: usize = (MAX_FRAME - EVENTS_HEADER) / EVENT_LEN;
@@ -324,9 +328,68 @@ impl Title {
     }
 }
 
+/// Where the ebook is for one slot, as a paper page of that slot's book: what the companion
+/// learned from the server during the sync. Written to the control characteristic after the
+/// slot's [`Title`] and before the [`Control`] answer, one per assigned slot. The bookmark shows
+/// "ebook ahead" while `page` is past its own page for that slot; `page == 0` means unknown and
+/// clears it.
+///
+/// Layout (5 bytes): version, kind 6, slot u8, page u16 little-endian.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RemotePage {
+    pub slot: u8,
+    pub page: u16,
+}
+
+impl RemotePage {
+    pub const LEN: usize = 5;
+
+    pub fn encode<'a>(&self, buf: &'a mut [u8; MAX_CONTROL]) -> &'a [u8] {
+        buf[0] = VERSION;
+        buf[1] = KIND_REMOTE_PAGE;
+        buf[2] = self.slot;
+        buf[3..5].copy_from_slice(&self.page.to_le_bytes());
+        &buf[..Self::LEN]
+    }
+
+    /// A RemotePage message; [`DecodeError::UnknownKind`] for any other message.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let [version, kind, ref body @ ..] = *bytes else { return Err(DecodeError::TooShort) };
+        if version != VERSION {
+            return Err(DecodeError::UnsupportedVersion(version));
+        }
+        if kind != KIND_REMOTE_PAGE {
+            return Err(DecodeError::UnknownKind(kind));
+        }
+        match *body {
+            [slot, lo, hi] if usize::from(slot) < SLOTS => Ok(Self { slot, page: u16::from_le_bytes([lo, hi]) }),
+            _ => Err(DecodeError::BadLength),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_page_round_trips_and_keeps_apart() {
+        let mut buf = [0; MAX_CONTROL];
+        let m = RemotePage { slot: 2, page: 0x0143 };
+        let bytes = m.encode(&mut buf).to_vec();
+        assert_eq!(bytes, [VERSION, KIND_REMOTE_PAGE, 2, 0x43, 0x01]);
+        assert_eq!(RemotePage::decode(&bytes), Ok(m));
+        let zero = RemotePage { slot: 0, page: 0 };
+        assert_eq!(RemotePage::decode(zero.encode(&mut buf)), Ok(zero));
+        assert_eq!(Control::decode(&bytes), Err(DecodeError::UnknownKind(KIND_REMOTE_PAGE)));
+        assert_eq!(Title::decode(&bytes), Err(DecodeError::UnknownKind(KIND_REMOTE_PAGE)));
+        let title = Title::new(0, "Dune").encode(&mut buf).to_vec();
+        assert_eq!(RemotePage::decode(&title), Err(DecodeError::UnknownKind(KIND_TITLE)));
+        assert_eq!(RemotePage::decode(&[VERSION, KIND_REMOTE_PAGE, 4, 1, 0]), Err(DecodeError::BadLength), "slot out of range");
+        assert_eq!(RemotePage::decode(&[VERSION, KIND_REMOTE_PAGE, 0, 1]), Err(DecodeError::BadLength));
+        assert_eq!(RemotePage::decode(&[VERSION, KIND_REMOTE_PAGE, 0, 1, 0, 0]), Err(DecodeError::BadLength));
+        assert_eq!(RemotePage::decode(&[1, KIND_REMOTE_PAGE, 0, 1, 0]), Err(DecodeError::UnsupportedVersion(1)));
+    }
 
     #[test]
     fn title_round_trips_and_is_reduced_to_ascii() {

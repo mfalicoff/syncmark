@@ -3,7 +3,9 @@
 //! Views arrive through a [`Signal`], which keeps only the newest: page turns made while the
 //! panel is busy (0.3 s partial, ~2 s full) collapse into one update. The refresh kind comes from
 //! `syncmark_core::refresh::RefreshPolicy` (full after 5 partials and at least daily); the task
-//! wakes on its own for the daily full refresh. Between updates the panel is in deep sleep.
+//! wakes on its own for the daily full refresh. A view that renders to the image already shown
+//! (e.g. the link state behind an unchanged "SYNCING") is not drawn. Between updates the panel
+//! is in deep sleep.
 
 use embassy_futures::select::{Either, select};
 #[cfg(feature = "ble")]
@@ -65,7 +67,11 @@ pub async fn task(mut epd: Epd) {
         }
 
         render(&view, next);
-        let kind = policy.next(now);
+        // A view that changes nothing on the glass is not drawn (see `RefreshPolicy::plan`).
+        let Some(kind) = policy.plan(next == shown, now) else {
+            last = Some(view);
+            continue;
+        };
         let name = match kind {
             Refresh::Full => "full",
             Refresh::Partial => "partial",

@@ -96,11 +96,17 @@ class _BookPickerScreenState extends State<BookPickerScreen> {
           covers: widget.covers,
           loadOutline: url == null
               ? null
-              : () => fetchOutline(
-                  connection: widget.account.connection(),
-                  deviceId: widget.app.deviceId(),
-                  downloadUrl: url,
-                ),
+              : () async {
+                  final outline = await fetchOutline(
+                    connection: widget.account.connection(),
+                    deviceId: widget.app.deviceId(),
+                    downloadUrl: url,
+                  );
+                  // Kept to name the chapter the ebook is in.
+                  final document = entry.document;
+                  if (document != null) widget.app.rememberOutline(document: document, entries: outline.entries);
+                  return outline;
+                },
         ),
       ),
     );

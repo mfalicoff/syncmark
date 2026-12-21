@@ -15,7 +15,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 
-use crate::api::syncmark::{BookmarkView, Button, SyncMarkApp};
+use crate::api::syncmark::{BookmarkView, Button, EbookState, SyncMarkApp};
 
 /// What the lock screen shows. Times are Unix seconds.
 #[derive(Debug, Serialize, PartialEq)]
@@ -36,12 +36,29 @@ pub struct LiveView {
     pub hardware_source: bool,
     /// The book's cached BookOrbit cover (a file path), for the notification's large icon.
     pub cover_path: Option<String>,
+    /// How the page stands against the ebook in BookOrbit, one short line (e.g. "In sync with the
+    /// ebook", "Ebook ahead at p. 143"); `None` when unknown.
+    pub sync_text: Option<String>,
+    /// Where the ebook is, as a paper page, for a mark on the progress bar.
+    pub ebook_page: Option<u16>,
 }
 
 impl LiveView {
     fn of(app: &SyncMarkApp, view: &BookmarkView) -> Self {
         let cover_path = view.book.as_ref().and_then(|b| b.book_id).and_then(|id| app.cover_path(id));
         LiveView { cover_path, ..LiveView::from(view) }
+    }
+}
+
+/// The lock screen's one line about the ebook.
+fn sync_text(v: &BookmarkView) -> Option<String> {
+    let e = &v.ebook;
+    match e.state {
+        EbookState::InSync => Some("In sync with the ebook".into()),
+        EbookState::EbookAhead => e.page.map(|p| format!("Ebook ahead at p. {p}")),
+        EbookState::PaperAhead if e.queued => Some("Page not sent yet".into()),
+        EbookState::PaperAhead => e.page.map(|p| format!("Ebook at p. {p}")),
+        EbookState::NoBook | EbookState::NotChecked => None,
     }
 }
 
@@ -60,6 +77,8 @@ impl From<&BookmarkView> for LiveView {
             pending: v.pending_stats + v.pending_progress,
             hardware_source: v.hardware_source,
             cover_path: None,
+            sync_text: sync_text(v),
+            ebook_page: v.ebook.page,
         }
     }
 }
@@ -263,6 +282,8 @@ mod tests {
         assert_eq!(v["live"]["page"], 57);
         let view = dart.view_at(T0 + 261);
         assert_eq!((view.page, view.pending_progress), (57, 1));
+        assert_eq!(v["live"]["sync_text"], "Page not sent yet");
+        assert_eq!(v["live"]["ebook_page"], Value::Null);
 
         let v = c_call(syncmark_live_end, &native_path, T0 + 300);
         assert_eq!(v["live"]["active"], false);

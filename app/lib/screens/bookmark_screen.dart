@@ -14,6 +14,7 @@ import 'book_setup_screen.dart';
 import 'device_screen.dart';
 import '../theme.dart';
 import '../widgets/book_cover.dart';
+import '../widgets/ebook_sync_card.dart';
 
 /// The bookmark: the paired SyncMark's pages, or the on-screen bookmark with the same
 /// Up / Down / slot controls as the hardware.
@@ -50,9 +51,16 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     app: widget.app,
     link: widget.link,
     onSynced: _hardwareSynced,
+    // Sync with BookOrbit while the bookmark waits for its answer, so it learns where the ebook
+    // is now (and a page it read is checked against the ebook before it is pushed).
+    // Never fetches ebooks for text layouts: the bookmark waits for its answer.
+    beforeAnswer: () => _sync(quiet: true, layouts: false),
   );
   String? _shownHardwareError;
-  int? _remotePage;
+
+  /// When a sync last put the ebook on the paper page: the card says so for a moment.
+  DateTime? _confirmedAt;
+  Timer? _confirmTimer;
   StreamSubscription<void>? _pageEntryRequests;
   late final CoverLoader _covers = widget.covers ?? BookOrbitCovers(app: widget.app, account: widget.account);
 
@@ -65,9 +73,13 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     _refreshCovers();
     // While the app is open, keep a connection pending to the paired bookmark.
     _hardware.start();
-    _refreshRemote();
-    // Upload what is waiting, e.g. lock-screen presses that could not be sent yet.
-    if (_hasPending) WidgetsBinding.instance.addPostFrameCallback((_) => _sync(quiet: true));
+    // Upload what is waiting, e.g. lock-screen presses that could not be sent yet (that also
+    // checks where the ebook is); otherwise just check, unless that was done a minute ago.
+    if (_hasPending) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _sync(quiet: true));
+    } else {
+      _refreshRemote(maxAge: _recheckAfter, allSlots: true);
+    }
     final live = widget.live;
     if (live != null) {
       live.addListener(_liveChanged);
@@ -84,6 +96,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     _covers.removeListener(_coversChanged);
     if (widget.covers == null) _covers.dispose();
     _hardware.dispose();
+    _confirmTimer?.cancel();
     widget.live?.removeListener(_liveChanged);
     _pageEntryRequests?.cancel();
     super.dispose();
@@ -113,8 +126,16 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
           app: widget.app,
           settings: settings,
           covers: _covers,
-          loadOutlineFrom: (url) =>
-              fetchOutline(connection: widget.account.connection(), deviceId: widget.app.deviceId(), downloadUrl: url),
+          loadOutlineFrom: (url) async {
+            final outline = await fetchOutline(
+              connection: widget.account.connection(),
+              deviceId: widget.app.deviceId(),
+              downloadUrl: url,
+            );
+            // Kept to name the chapter the ebook is in.
+            widget.app.rememberOutline(document: settings.document, entries: outline.entries);
+            return outline;
+          },
           findEbook: () => _findInLibrary(settings.document),
         ),
       ),
@@ -150,9 +171,12 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     if (mounted) setState(() => _view = widget.app.view());
   }
 
-  /// Redraw the lock-screen controller after the app changed the state.
+  /// Redraw the lock-screen controller after the app changed the state. A session that just
+  /// started is a good moment to check whether the ebook moved since.
   void _updateLive(SessionView? before) {
-    widget.live?.update(sessionStarted: before == null && _view.session != null);
+    final started = before == null && _view.session != null;
+    widget.live?.update(sessionStarted: started);
+    if (started) _refreshRemote(maxAge: _recheckAfter);
   }
 
   void _hardwareChanged() {
@@ -167,8 +191,12 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     if (!mounted) return;
     setState(() => _view = widget.app.view());
     _message('Synced ${summary.events} page turns from the bookmark');
-    // Then on to BookOrbit with the existing upload.
-    _sync(quiet: true);
+    // Usually sent already, before the bookmark got its answer; otherwise now.
+    if (_hasPending) {
+      _sync(quiet: true);
+    } else {
+      _addTextLayouts();
+    }
   }
 
   Future<void> _openDevice() async {
@@ -182,7 +210,7 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     setState(() => _view = widget.app.view());
     _updateLive(before);
     _hardware.start();
-    _refreshRemote();
+    _refreshRemote(maxAge: _recheckAfter, allSlots: true);
   }
 
   @override
@@ -194,9 +222,18 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       setState(() => _view = widget.app.view());
       // A session may have lapsed while away: this removes the controller.
       widget.live?.update(sessionStarted: false);
-      if (_hasPending) _sync(quiet: true);
+      // Back from reading the ebook, perhaps: see where it is now.
+      if (_hasPending) {
+        _sync(quiet: true);
+      } else {
+        _refreshRemote(maxAge: _recheckAfter, allSlots: true);
+      }
     }
   }
+
+  /// Don't ask BookOrbit again about a book checked less than this long ago (opening the app,
+  /// coming back to it, starting to read); pull to refresh and Sync always ask.
+  static const _recheckAfter = 60;
 
   bool get _hasPending => _view.pendingStats > 0 || _view.pendingProgress > 0;
 
@@ -216,22 +253,27 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     _apply(() => widget.app.press(button: button));
   }
 
-  Future<void> _sync({bool quiet = false}) async {
+  /// Send what is queued; this also checks where the ebook is (and never pushes a page over an
+  /// ebook that is further on: the card then offers to catch up).
+  /// With [layouts], books without a text layout get one afterwards (see [_addTextLayouts]).
+  Future<void> _sync({bool quiet = false, bool layouts = true}) async {
     if (_syncing) return;
+    final wasQueued = _view.ebook.queued;
     setState(() => _syncing = true);
     try {
       final r = await widget.app.syncNow(connection: widget.account.connection());
+      final ebook = widget.app.view().ebook;
+      if (r.error == null && wasQueued && ebook.state == EbookState.inSync) _confirm();
       if (!quiet) {
         if (r.error != null) {
-          _message(r.retryable ? 'Saved for later: ${r.error}' : 'Sync failed: ${r.error}');
+          _message(r.retryable ? "Can't reach BookOrbit: saved for later" : 'Sync failed: ${r.error}');
         } else if (r.unmatched.isNotEmpty) {
           _message(
             'BookOrbit does not recognise ${r.unmatched.length} book(s). '
             'Link them under Settings > KOReader > unmatched books.',
           );
         } else {
-          final turns = '${r.statsSent} ${r.statsSent == 1 ? 'page turn' : 'page turns'}';
-          _message(r.progressSent > 0 ? 'Synced $turns and your page' : 'Synced $turns');
+          _message(_syncedText(r, ebook));
         }
       }
     } catch (e) {
@@ -242,19 +284,93 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
           _syncing = false;
           _view = widget.app.view();
         });
-        _refreshRemote();
         _updateLive(_view.session);
       }
     }
+    if (layouts) _addTextLayouts();
   }
 
-  Future<void> _whereIsEbook() async {
+  bool _addingLayouts = false;
+
+  /// Books set up before pages followed the ebook's text get that mapping (their EPUB is
+  /// fetched once). Runs after syncs and checks, never before one. When BookOrbit still has
+  /// this phone's page for such a book, the page goes out again under the new mapping.
+  Future<void> _addTextLayouts() async {
+    if (_addingLayouts || !mounted) return;
+    _addingLayouts = true;
     try {
-      final page = await widget.app.remotePage(connection: widget.account.connection());
-      _message(page == null ? 'BookOrbit has no position for this book yet' : 'BookOrbit has you at about page $page');
-    } catch (e) {
-      _message('$e');
+      final queued = await widget.app.addTextLayouts(connection: widget.account.connection());
+      if (!mounted) return;
+      setState(() => _view = widget.app.view());
+      if (queued) await _sync(quiet: true, layouts: false);
+    } catch (_) {
+      // Saving failed; tried again on the next run.
+    } finally {
+      _addingLayouts = false;
     }
+  }
+
+  String _syncedText(SyncResult r, EbookView ebook) {
+    final turns = r.statsSent == 0 ? null : '${r.statsSent} ${r.statsSent == 1 ? 'page turn' : 'page turns'}';
+    final where = switch (ebook.state) {
+      EbookState.inSync => 'the ebook is on page ${ebook.page ?? _view.page}',
+      EbookState.ebookAhead => 'the ebook is further on, at page ${ebook.page}',
+      _ => null,
+    };
+    return 'Synced${turns == null ? '' : ' $turns'}${where == null ? '' : '${turns == null ? ':' : ';'} $where'}';
+  }
+
+  /// Show "Ebook is now on page N" on the card for a few seconds.
+  void _confirm() {
+    if (!mounted) return;
+    _confirmTimer?.cancel();
+    setState(() => _confirmedAt = DateTime.now());
+    _confirmTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _confirmedAt = null);
+    });
+  }
+
+  /// "Move bookmark to page N": the ebook is further on.
+  void _followEbook() {
+    HapticFeedback.selectionClick();
+    final page = _view.ebook.page;
+    _apply(widget.app.followEbook);
+    if (page != null) _message('Bookmark moved to page $page, where the ebook is');
+  }
+
+  /// Send the paper page to BookOrbit. When the ebook is further on this moves it back, so
+  /// that is confirmed first.
+  Future<void> _sendPage() async {
+    final ebook = _view.ebook;
+    if (ebook.state == EbookState.ebookAhead) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Send page ${_view.page}?'),
+          content: Text(
+            'The ebook${ebook.device == null ? '' : ' (${ebook.device})'} is on page ${ebook.page}. '
+            'Sending page ${_view.page} moves it back there.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(
+              key: const Key('ebook-send-confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('Send page ${_view.page}'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    _apply(widget.app.sendPage);
+    await _sync();
+  }
+
+  /// Pull to refresh: send what is waiting, or just check where the ebook is.
+  Future<void> _pullToRefresh() async {
+    if (_hasPending) return _sync();
+    await _refreshRemote(maxAge: 0, allSlots: true);
   }
 
   Future<void> _pickBook() async {
@@ -265,13 +381,10 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     );
     if (picked == null) return;
     final before = _view.session;
-    setState(() {
-      _view = picked;
-      _remotePage = null;
-    });
+    setState(() => _view = picked);
     _refreshCovers();
     _updateLive(before);
-    _refreshRemote();
+    _refreshRemote(maxAge: 0);
   }
 
   Future<void> _editPage() async {
@@ -339,27 +452,33 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// Where BookOrbit has the current book, for the violet mark on the progress bar. Quiet: the
-  /// bookmark works offline, so a failure just hides the mark.
-  Future<void> _refreshRemote() async {
-    final document = _view.book?.document;
-    if (document == null) {
-      if (_remotePage != null) setState(() => _remotePage = null);
-      return;
-    }
+  bool _checking = false;
+
+  /// Ask BookOrbit where the books are (the current slot's, or all), unless checked within
+  /// [maxAge] seconds. The last known position shows meanwhile, also offline; a network error
+  /// only shows on the card.
+  Future<void> _refreshRemote({required int maxAge, bool allSlots = false}) async {
+    if (_view.slots.every((s) => s.document == null) || _checking || _syncing) return;
+    _checking = true;
     try {
-      final page = await widget.app.remotePage(connection: widget.account.connection());
-      if (mounted && _view.book?.document == document) setState(() => _remotePage = page);
+      final view = await widget.app.refreshRemote(
+        connection: widget.account.connection(),
+        maxAgeSeconds: maxAge,
+        allSlots: allSlots,
+      );
+      if (mounted && view.slot == _view.slot) setState(() => _view = widget.app.view());
     } catch (_) {
-      if (mounted) setState(() => _remotePage = null);
+      // Saving failed; the card keeps the last known state.
+    } finally {
+      _checking = false;
     }
+    _addTextLayouts();
   }
 
   void _selectSlot(int slot) {
     if (slot == _view.slot) return;
     _apply(() => widget.app.selectSlot(slot: slot));
-    _remotePage = null;
-    _refreshRemote();
+    _refreshRemote(maxAge: _recheckAfter);
   }
 
   Widget _deviceChip() {
@@ -454,9 +573,16 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
                         ),
                       ),
                     const SizedBox(height: 8),
-                    Text(
-                      percent == null ? 'Empty' : '${(percent * 100).round()}%',
-                      style: geist(11, weight: FontWeight.w600, color: selected ? Palette.text : Palette.faint),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            percent == null ? 'Empty' : '${(percent * 100).round()}%',
+                            style: geist(11, weight: FontWeight.w600, color: selected ? Palette.text : Palette.faint),
+                          ),
+                        ),
+                        ?_slotSyncDot(s),
+                      ],
                     ),
                   ],
                 ),
@@ -469,8 +595,10 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
   }
 
   Widget _progress(SlotBook book) {
+    // Both are places in the ebook (the paper page through the book's mapping), so they line up.
     final percent = _view.percentage ?? 0;
-    final remote = _remotePage;
+    final remote = _view.ebook.percentage;
+    final toGo = (book.totalPages - _view.page).clamp(0, book.totalPages);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -491,9 +619,13 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
                     height: 6,
                     decoration: BoxDecoration(color: Palette.lime, borderRadius: BorderRadius.circular(3)),
                   ),
+                  // The ebook's place, in violet.
                   if (remote != null)
-                    Positioned(
-                      left: (width * (remote / book.totalPages).clamp(0, 1) - 2).clamp(0, width - 4),
+                    AnimatedPositioned(
+                      key: const Key('ebook-mark'),
+                      duration: const Duration(milliseconds: 400),
+                      curve: Curves.easeOutCubic,
+                      left: (width * remote.clamp(0, 1) - 2).clamp(0, width - 4),
                       child: Container(
                         width: 4,
                         height: 16,
@@ -513,40 +645,32 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
               style: geist(13, weight: FontWeight.w500, color: Palette.lime),
             ),
             const Spacer(),
-            if (remote != null)
-              Text(
-                'Ebook ≈ page $remote',
-                key: const Key('remote-page'),
-                style: geist(13, weight: FontWeight.w500, color: Palette.violetText),
-              ),
+            Text(
+              '$toGo ${toGo == 1 ? 'page' : 'pages'} to go',
+              key: const Key('pages-to-go'),
+              style: geist(13, weight: FontWeight.w500, color: Palette.muted),
+            ),
           ],
         ),
       ],
     );
   }
 
-  Widget _stat(String value, String label, {Key? key}) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(color: Palette.surface, borderRadius: BorderRadius.circular(20)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            value,
-            key: key,
-            style: geist(
-              22,
-              weight: FontWeight.w600,
-              spacing: -0.4,
-            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-          ),
-          const SizedBox(height: 2),
-          Text(label, style: geist(12, color: Palette.muted)),
-        ],
-      ),
-    ),
-  );
+  /// A small mark per slot: in sync (lime), page to send (orange), ebook further on (violet).
+  Widget? _slotSyncDot(SlotSummary s) {
+    final color = switch (s.ebook.state) {
+      EbookState.inSync => Palette.lime,
+      EbookState.paperAhead => Palette.orange,
+      EbookState.ebookAhead => Palette.violet,
+      _ => null,
+    };
+    if (color == null) return null;
+    return Container(
+      width: 6,
+      height: 6,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
 
   Widget _hardwareCard() {
     final device = _view.device!;
@@ -708,13 +832,16 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
     );
   }
 
+  /// Reading time and positions waiting for BookOrbit; where the ebook is shows on the card.
   String get _syncLine {
     if (_syncing) return 'Syncing with BookOrbit…';
     final stats = _view.pendingStats;
     final positions = _view.pendingProgress;
     if (stats == 0 && positions == 0) return 'Up to date with BookOrbit';
+    final minutes = (_view.pendingReadingSeconds / 60).round();
+    final time = minutes == 0 ? '<1 min' : '$minutes min';
     final parts = [
-      if (stats > 0) '$stats ${stats == 1 ? 'page turn' : 'page turns'}',
+      if (stats > 0) '$stats ${stats == 1 ? 'page turn' : 'page turns'} ($time)',
       if (positions > 0) stats > 0 ? 'the page you\'re on' : 'The page you\'re on',
     ];
     return '${parts.join(' and ')} to send';
@@ -723,135 +850,106 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final book = _view.book;
-    final minutes = (_view.pendingReadingSeconds / 60).round();
     return Scaffold(
+      // No text field here (page entry is a dialog that moves above the keyboard): the page
+      // stays as it is rather than squeezing the number and sync card under the keyboard.
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        // Pull down anywhere to check the ebook (and send what is waiting).
+        child: LayoutBuilder(
+          builder: (context, viewport) => RefreshIndicator(
+            key: const Key('pull-to-refresh'),
+            color: Palette.violet,
+            backgroundColor: Palette.surfaceHigh,
+            onRefresh: _pullToRefresh,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: SizedBox(height: viewport.maxHeight, child: _body(book)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body(SlotBook? book) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  _deviceChip(),
-                  const Spacer(),
-                  PopupMenuButton<String>(
-                    tooltip: 'More',
-                    style: IconButton.styleFrom(backgroundColor: Palette.surface, minimumSize: const Size(44, 44)),
-                    icon: const Icon(Icons.more_horiz_rounded),
-                    onSelected: (v) => switch (v) {
-                      'ebook' => _whereIsEbook(),
-                      'adjust' => _adjustSync(),
-                      'page' => _editPage(),
-                      'clear' => _apply(widget.app.clearSlot),
-                      'signout' => widget.onSignOut(),
-                      _ => null,
-                    },
-                    itemBuilder: (_) => [
-                      if (book != null) const PopupMenuItem(value: 'ebook', child: Text('Where is the ebook?')),
-                      if (book != null) const PopupMenuItem(value: 'adjust', child: Text('Adjust sync…')),
-                      if (book != null && !_view.hardwareSource)
-                        const PopupMenuItem(value: 'page', child: Text('Go to page…')),
-                      if (book != null) const PopupMenuItem(value: 'clear', child: Text('Remove book from slot')),
-                      const PopupMenuItem(value: 'signout', child: Text('Sign out')),
-                    ],
-                  ),
+              _deviceChip(),
+              const Spacer(),
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                style: IconButton.styleFrom(backgroundColor: Palette.surface, minimumSize: const Size(44, 44)),
+                icon: const Icon(Icons.more_horiz_rounded),
+                onSelected: (v) => switch (v) {
+                  'ebook' => _pullToRefresh(),
+                  'adjust' => _adjustSync(),
+                  'page' => _editPage(),
+                  'clear' => _apply(widget.app.clearSlot),
+                  'signout' => widget.onSignOut(),
+                  _ => null,
+                },
+                itemBuilder: (_) => [
+                  if (book != null) const PopupMenuItem(value: 'ebook', child: Text('Check the ebook now')),
+                  if (book != null) const PopupMenuItem(value: 'adjust', child: Text('Adjust sync…')),
+                  if (book != null && !_view.hardwareSource)
+                    const PopupMenuItem(value: 'page', child: Text('Go to page…')),
+                  if (book != null) const PopupMenuItem(value: 'clear', child: Text('Remove book from slot')),
+                  const PopupMenuItem(value: 'signout', child: Text('Sign out')),
                 ],
               ),
-              const SizedBox(height: 20),
-              Row(children: [for (var i = 0; i < _view.slots.length; i++) _slotTile(i, _view.slots[i])]),
-              const SizedBox(height: 20),
-              if (book != null)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      // The book header opens "Adjust sync" too: it is how the book is set up.
-                      child: Semantics(
-                        button: true,
-                        label: '${book.title}, adjust sync',
-                        excludeSemantics: true,
-                        child: InkWell(
-                          key: const Key('book-header'),
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: _adjustSync,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              BookCover(
-                                key: const Key('book-cover'),
-                                title: book.title,
-                                colorKey: book.document,
-                                path: _covers.cached(book.bookId),
-                                width: 44,
-                                height: 60,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(book.title, style: Theme.of(context).textTheme.headlineMedium),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      [
-                                        '${book.totalPages} pages',
-                                        if (book.storyFirstPage != null) 'lined up with the ebook',
-                                        if (book.checkpoints > 0)
-                                          '${book.checkpoints} ${book.checkpoints == 1 ? 'checkpoint' : 'checkpoints'}',
-                                      ].join(' · '),
-                                      key: const Key('book-subtitle'),
-                                      style: geist(14, color: Palette.muted),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      key: const Key('adjust-sync'),
-                      tooltip: 'Adjust sync',
-                      onPressed: _adjustSync,
-                      icon: const Icon(Icons.tune_rounded),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'Change book',
-                      onPressed: _pickBook,
-                      icon: const Icon(Icons.swap_horiz_rounded),
-                    ),
-                  ],
-                )
-              else
-                Material(
-                  color: Palette.surface,
-                  borderRadius: BorderRadius.circular(24),
-                  child: InkWell(
-                    key: const Key('add-book'),
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: _pickBook,
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Row(children: [for (var i = 0; i < _view.slots.length; i++) _slotTile(i, _view.slots[i])]),
+          const SizedBox(height: 20),
+          if (book != null)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  // The book header opens "Adjust sync" too: it is how the book is set up.
+                  child: Semantics(
+                    button: true,
+                    label: '${book.title}, adjust sync',
+                    excludeSemantics: true,
+                    child: InkWell(
+                      key: const Key('book-header'),
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: _adjustSync,
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Container(
+                          BookCover(
+                            key: const Key('book-cover'),
+                            title: book.title,
+                            colorKey: book.document,
+                            path: _covers.cached(book.bookId),
                             width: 44,
-                            height: 44,
-                            decoration: const BoxDecoration(color: Palette.lime, shape: BoxShape.circle),
-                            child: const Icon(Icons.add_rounded, color: Palette.background),
+                            height: 60,
                           ),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Add a book to slot ${_view.slot + 1}', style: geist(16, weight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text('From your BookOrbit library', style: geist(13, color: Palette.muted)),
+                                Text(book.title, style: Theme.of(context).textTheme.headlineMedium),
+                                const SizedBox(height: 4),
+                                Text(
+                                  [
+                                    '${book.totalPages} pages',
+                                    if (book.storyFirstPage != null) 'lined up with the ebook',
+                                    if (book.checkpoints > 0)
+                                      '${book.checkpoints} ${book.checkpoints == 1 ? 'checkpoint' : 'checkpoints'}',
+                                  ].join(' · '),
+                                  key: const Key('book-subtitle'),
+                                  style: geist(14, color: Palette.muted),
+                                ),
                               ],
                             ),
                           ),
@@ -860,87 +958,132 @@ class _BookmarkScreenState extends State<BookmarkScreen> with WidgetsBindingObse
                     ),
                   ),
                 ),
-              // The page number shrinks to fit, and the stats give way first, on short screens.
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) => Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                const SizedBox(width: 12),
+                IconButton(
+                  key: const Key('adjust-sync'),
+                  tooltip: 'Adjust sync',
+                  onPressed: _adjustSync,
+                  icon: const Icon(Icons.tune_rounded),
+                ),
+                const SizedBox(width: 8),
+                IconButton(tooltip: 'Change book', onPressed: _pickBook, icon: const Icon(Icons.swap_horiz_rounded)),
+              ],
+            )
+          else
+            Material(
+              color: Palette.surface,
+              borderRadius: BorderRadius.circular(24),
+              child: InkWell(
+                key: const Key('add-book'),
+                borderRadius: BorderRadius.circular(24),
+                onTap: _pickBook,
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Row(
                     children: [
-                      Flexible(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Semantics(
-                            button: !_view.hardwareSource,
-                            label: 'Page ${_view.page}${_view.hardwareSource ? '' : ', tap to jump to a page'}',
-                            excludeSemantics: true,
-                            child: GestureDetector(
-                              onTap: _view.hardwareSource ? null : _editPage,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                                  textBaseline: TextBaseline.alphabetic,
-                                  children: [
-                                    Text(
-                                      '${_view.page}',
-                                      key: const Key('page'),
-                                      style: geist(
-                                        132,
-                                        weight: FontWeight.w600,
-                                        spacing: -7,
-                                        height: 1,
-                                        color: book == null ? Palette.surfaceHighest : Palette.text,
-                                      ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                                    ),
-                                    if (book != null) ...[
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        '/ ${book.totalPages}',
-                                        style: geist(18, weight: FontWeight.w500, color: Palette.faint),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: const BoxDecoration(color: Palette.lime, shape: BoxShape.circle),
+                        child: const Icon(Icons.add_rounded, color: Palette.background),
                       ),
-                      if (book != null) ...[const SizedBox(height: 18), _progress(book)],
-                      if (book != null && box.maxHeight >= 300) ...[
-                        const SizedBox(height: 18),
-                        Row(
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _stat(
-                              minutes == 0 && _view.pendingReadingSeconds > 0 ? '<1 min' : '$minutes min',
-                              'Reading to send',
-                              key: const Key('reading-to-send'),
-                            ),
-                            const SizedBox(width: 8),
-                            _stat('${(book.totalPages - _view.page).clamp(0, book.totalPages)}', 'Pages to go'),
+                            Text('Add a book to slot ${_view.slot + 1}', style: geist(16, weight: FontWeight.w600)),
+                            const SizedBox(height: 2),
+                            Text('From your BookOrbit library', style: geist(13, color: Palette.muted)),
                           ],
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
-              // The reading session the lock-screen controller shows (phone as bookmark only).
-              if (!_view.hardwareSource) ...[_sessionRow(), const SizedBox(height: 8)],
-              _dock(),
-              const SizedBox(height: 10),
-              Text(
-                _syncLine,
-                key: const Key('sync-status'),
-                textAlign: TextAlign.center,
-                style: geist(12, color: Palette.muted),
+            ),
+          // The page number shrinks to fit on short screens.
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) => Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Semantics(
+                        button: !_view.hardwareSource,
+                        label: 'Page ${_view.page}${_view.hardwareSource ? '' : ', tap to jump to a page'}',
+                        excludeSemantics: true,
+                        child: GestureDetector(
+                          onTap: _view.hardwareSource ? null : _editPage,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  '${_view.page}',
+                                  key: const Key('page'),
+                                  style: geist(
+                                    132,
+                                    weight: FontWeight.w600,
+                                    spacing: -7,
+                                    height: 1,
+                                    color: book == null ? Palette.surfaceHighest : Palette.text,
+                                  ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                                ),
+                                if (book != null) ...[
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    '/ ${book.totalPages}',
+                                    style: geist(18, weight: FontWeight.w500, color: Palette.faint),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (book != null) ...[const SizedBox(height: 18), _progress(book)],
+                  // The paper book against the ebook: always in view.
+                  if (book != null) ...[
+                    SizedBox(height: box.maxHeight >= 300 ? 18 : 10),
+                    EbookSyncCard(
+                      key: const Key('ebook-sync'),
+                      view: _view,
+                      compact: box.maxHeight < 330,
+                      syncing: _syncing,
+                      justConfirmed: _confirmedAt != null,
+                      onSync: () => _view.pendingProgress + _view.pendingStats > 0
+                          ? _sync()
+                          : _refreshRemote(maxAge: 0, allSlots: true),
+                      onFollow: _view.hardwareSource ? null : _followEbook,
+                      onSendPage: _sendPage,
+                    ),
+                  ],
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(height: 16),
+          // The reading session the lock-screen controller shows (phone as bookmark only).
+          if (!_view.hardwareSource) ...[_sessionRow(), const SizedBox(height: 8)],
+          _dock(),
+          const SizedBox(height: 10),
+          Text(
+            _syncLine,
+            key: const Key('sync-status'),
+            textAlign: TextAlign.center,
+            style: geist(12, color: Palette.muted),
+          ),
+        ],
       ),
     );
   }

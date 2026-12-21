@@ -297,8 +297,10 @@ packages:
     version: "4.13.1"
   integration_test:
     dependency: "direct dev"
-    description: flutter
-    source: sdk
+    description:
+      path: "/home/mazilious/.cache/syncmark/integration_test-4kl9kgkibfbc4gyjkr2pbj16fdfllfnz-flutter-wrapped-3.50.1-sdk-links"
+      relative: false
+    source: path
     version: "0.0.0"
   intl:
     dependency: transitive

@@ -8,6 +8,9 @@
 //! - Sync: a short press (released before [`LONG_PRESS_MS`]) is [`Input::Sync`] on release; held
 //!   for [`LONG_PRESS_MS`] it is [`Input::NextSlot`] as soon as the time is reached (so the
 //!   reader sees the slot change while still holding), and the release does nothing.
+//! - Jump: held for [`LONG_PRESS_MS`], [`Input::Jump`] (the X4's Back key; the 1.54" bookmark has
+//!   no such button). A hold, not a press: releasing any other key on the X4's first ladder
+//!   passes through Back's band, and a jump moves the page.
 //! - Slot: a dedicated next-slot button (DK button 4 on the prototype), [`Input::NextSlot`] on
 //!   press.
 //! - Up + Down held together for [`PAIR_HOLD_MS`]: [`Input::Pair`] (forget the bonded phone and
@@ -36,10 +39,12 @@ pub enum Button {
     Sync,
     /// Next slot (prototype convenience; the product uses a long press of Sync).
     Slot,
+    /// Jump to the ebook's page ([`Input::Jump`]): the Xteink X4's otherwise unused Back key.
+    Jump,
 }
 
 impl Button {
-    pub const ALL: [Button; 4] = [Button::Up, Button::Down, Button::Sync, Button::Slot];
+    pub const ALL: [Button; 5] = [Button::Up, Button::Down, Button::Sync, Button::Slot, Button::Jump];
 
     fn index(self) -> usize {
         self as usize
@@ -50,7 +55,7 @@ impl Button {
 #[derive(Clone, Debug, Default)]
 pub struct ButtonDecoder {
     /// When each held button went down.
-    pressed_at: [Option<u64>; 4],
+    pressed_at: [Option<u64>; 5],
     /// Next auto-repeat time for Up and Down.
     next_repeat: [Option<u64>; 2],
     /// The current Sync hold already produced its long-press input.
@@ -61,17 +66,20 @@ pub struct ButtonDecoder {
     chord_latched: bool,
     /// The current chord already produced [`Input::Pair`].
     chord_done: bool,
+    /// The current Jump hold already produced [`Input::Jump`].
+    jump_done: bool,
 }
 
 impl ButtonDecoder {
     pub const fn new() -> Self {
         Self {
-            pressed_at: [None; 4],
+            pressed_at: [None; 5],
             next_repeat: [None; 2],
             long_press_done: false,
             chord_since: None,
             chord_latched: false,
             chord_done: false,
+            jump_done: false,
         }
     }
 
@@ -100,6 +108,10 @@ impl ButtonDecoder {
                 None
             }
             Button::Slot => Some(Input::NextSlot),
+            Button::Jump => {
+                self.jump_done = false;
+                None
+            }
         }
     }
 
@@ -120,7 +132,7 @@ impl ButtonDecoder {
             // A long press whose tick was missed still counts as long.
             Button::Sync if now_ms.saturating_sub(pressed_at) >= LONG_PRESS_MS => Some(Input::NextSlot),
             Button::Sync => Some(Input::Sync),
-            Button::Slot => None,
+            Button::Slot | Button::Jump => None,
         }
     }
 
@@ -134,7 +146,11 @@ impl ButtonDecoder {
             Some(at) if !self.chord_done => Some(at + PAIR_HOLD_MS),
             _ => None,
         };
-        [long_press, self.next_repeat[0], self.next_repeat[1], chord].into_iter().flatten().min()
+        let jump = match self.pressed_at[Button::Jump.index()] {
+            Some(at) if !self.jump_done => Some(at + LONG_PRESS_MS),
+            _ => None,
+        };
+        [long_press, self.next_repeat[0], self.next_repeat[1], chord, jump].into_iter().flatten().min()
     }
 
     /// Report one timed input due at `now_ms`. Call again until it returns `None`.
@@ -152,6 +168,13 @@ impl ButtonDecoder {
         {
             self.long_press_done = true;
             return Some(Input::NextSlot);
+        }
+        if let Some(at) = self.pressed_at[Button::Jump.index()]
+            && !self.jump_done
+            && now_ms >= at + LONG_PRESS_MS
+        {
+            self.jump_done = true;
+            return Some(Input::Jump);
         }
         for (i, input) in [(0, Input::Up), (1, Input::Down)] {
             if let Some(due) = self.next_repeat[i]
@@ -316,6 +339,21 @@ mod tests {
         assert_eq!(d.deadline(), Some(8000 + REPEAT_DELAY_MS), "repeat works again after the chord");
         d.press(Down, 8000);
         assert_eq!(d.deadline(), Some(8000 + PAIR_HOLD_MS));
+    }
+
+    #[test]
+    fn jump_needs_a_hold_and_fires_once() {
+        use Button::*;
+        // A brief pass through Back's band (another key's release) does nothing.
+        assert_eq!(run(&[(0, Jump, true), (60, Jump, false)], 5000), []);
+        // Held: one Jump at 1 s, nothing on release, nothing more while held.
+        assert_eq!(run(&[(0, Jump, true), (4000, Jump, false)], 8000), [(LONG_PRESS_MS, Input::Jump)]);
+        let mut d = ButtonDecoder::new();
+        assert_eq!(d.press(Jump, 100), None);
+        assert_eq!(d.deadline(), Some(100 + LONG_PRESS_MS));
+        assert_eq!(d.tick(100 + LONG_PRESS_MS), Some(Input::Jump));
+        assert_eq!(d.deadline(), None);
+        assert_eq!(d.release(Jump, 3000), None);
     }
 
     #[test]

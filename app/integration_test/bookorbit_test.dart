@@ -83,7 +83,8 @@ Future<int> totalReadingSeconds() async {
       client.close();
     }
   }();
-  final json = await getJson('/books/$bookId/sessions', {'authorization': 'Bearer $_adminToken'}) as Map<String, dynamic>;
+  final json =
+      await getJson('/books/$bookId/sessions', {'authorization': 'Bearer $_adminToken'}) as Map<String, dynamic>;
   return (json['stats']['totalSeconds'] as num).toInt();
 }
 

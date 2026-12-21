@@ -109,7 +109,9 @@ private struct LockScreenView: View {
                 ProgressView(value: Double(min(state.page, total)), total: Double(total))
             }
             ControlsRow(stale: stale)
-            if state.pending > 0 {
+            if let sync = state.syncText {
+                Text(sync).font(.caption2).foregroundColor(.secondary)
+            } else if state.pending > 0 {
                 Text("\(state.pending) waiting to sync").font(.caption2).foregroundColor(.secondary)
             }
         }

@@ -32,6 +32,10 @@ data class LiveState(
     val pending: Int,
     /** The book's cached BookOrbit cover, shown as the large icon. */
     val coverPath: String? = null,
+    /** One line on the paper page against the ebook, e.g. "In sync with the ebook". */
+    val syncText: String? = null,
+    /** Where the ebook is, as a paper page. */
+    val ebookPage: Int? = null,
 ) {
     companion object {
         fun fromJson(o: JSONObject) = LiveState(
@@ -45,6 +49,8 @@ data class LiveState(
             endsAt = if (o.isNull("ends_at")) null else o.optLong("ends_at"),
             pending = o.optInt("pending"),
             coverPath = o.optStringOrNull("cover_path"),
+            syncText = o.optStringOrNull("sync_text"),
+            ebookPage = if (o.isNull("ebook_page")) null else o.optInt("ebook_page"),
         )
 
         private fun JSONObject.optStringOrNull(key: String) = if (isNull(key)) null else optString(key)

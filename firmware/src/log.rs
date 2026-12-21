@@ -31,6 +31,8 @@ pub fn input_name(input: syncmark_core::Input) -> &'static str {
         Acked { .. } => "acked",
         SyncFailed => "sync-failed",
         Pair => "pair",
+        Jump => "jump",
+        GoTo { .. } => "go-to",
     }
 }
 

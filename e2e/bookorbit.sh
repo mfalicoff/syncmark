@@ -54,6 +54,7 @@ up() {
   mkdir -p "$state/books"
   "$here/make_epub.sh" "$state/books/syncmark-test.epub"
   "$here/make_epub.sh" "$state/books/syncmark-lopsided.epub" lopsided
+  "$here/make_epub.sh" "$state/books/syncmark-long.epub" long
 
   "$engine" network create "$net" >/dev/null
   log "starting postgres"
@@ -90,7 +91,7 @@ up() {
   json POST /koreader/credentials "{\"username\":\"$kosync_user\",\"password\":\"$kosync_pass\"}" "${auth[@]}" >/dev/null
   key=$(printf %s "$kosync_pass" | { md5sum 2>/dev/null || md5 -q; } | cut -d' ' -f1)
 
-  log "waiting for the scan to pick up both test books"
+  log "waiting for the scan to pick up the test books"
   manifest() {
     curl -sf "$api/koreader/plugin/catalog/manifest?size=50" -H 'accept: application/vnd.koreader.v1+json' \
       -H "x-auth-user: $kosync_user" -H "x-auth-key: $key"
@@ -109,7 +110,10 @@ for book in json.load(sys.stdin)["items"]:
         sys.exit(0)
 sys.exit(1)' "$1" "$2"
   }
-  has_books() { book_env "SyncMark Test Book" BOOK >/dev/null && book_env "SyncMark Lopsided Edition" LOPSIDED >/dev/null; }
+  has_books() {
+    book_env "SyncMark Test Book" BOOK >/dev/null && book_env "SyncMark Lopsided Edition" LOPSIDED >/dev/null &&
+      book_env "SyncMark Long Chapters" LONG >/dev/null
+  }
   wait_for "test books in catalog" 120 has_books
 
   {
@@ -121,6 +125,7 @@ sys.exit(1)' "$1" "$2"
     echo "export BOOK_FILE=$state/books/syncmark-test.epub"
     book_env "SyncMark Test Book" BOOK
     book_env "SyncMark Lopsided Edition" LOPSIDED
+    book_env "SyncMark Long Chapters" LONG
   } > "$state/env"
   log "ready: $url (admin $admin_user / $admin_pass)"
   log "source $state/env"

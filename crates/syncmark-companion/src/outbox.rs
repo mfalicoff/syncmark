@@ -37,6 +37,13 @@ impl Outbox {
         self.stats.entry(document.to_owned()).or_default().push(stat);
     }
 
+    /// Take the progress queued for `document` back out, e.g. because the ebook is already
+    /// further along and pushing it would move the ebook backwards.
+    pub fn remove_progress(&mut self, document: &str) -> Option<ProgressUpdate> {
+        let i = self.progress.iter().position(|p| p.document == document)?;
+        Some(self.progress.remove(i))
+    }
+
     pub fn pending_progress(&self) -> &[ProgressUpdate] {
         &self.progress
     }
@@ -166,11 +173,14 @@ mod tests {
     #[test]
     fn newer_progress_replaces_older_for_same_document() {
         let mut outbox = Outbox::default();
-        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 10 });
-        outbox.queue_progress(ProgressUpdate { document: doc(2), percentage: 0.5, page: 50 });
-        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.2, page: 20 });
+        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 10, xpointer: None });
+        outbox.queue_progress(ProgressUpdate { document: doc(2), percentage: 0.5, page: 50, xpointer: None });
+        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.2, page: 20, xpointer: None });
         let pages: Vec<u16> = outbox.pending_progress().iter().map(|p| p.page).collect();
         assert_eq!(pages, [50, 20]);
+        assert_eq!(outbox.remove_progress(&doc(1)).map(|p| p.page), Some(20));
+        assert_eq!(outbox.remove_progress(&doc(1)), None);
+        assert_eq!(outbox.pending_progress().len(), 1);
     }
 
     #[test]
@@ -200,7 +210,7 @@ mod tests {
     fn failure_keeps_everything_unsent() {
         let mut outbox = Outbox::default();
         outbox.queue_stat(&doc(1), stat(1));
-        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 1 });
+        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 1, xpointer: None });
         let mut backend = MemoryBackend { fail_next: 1, ..Default::default() };
         let report = outbox.flush(&mut backend);
         assert!(report.error.unwrap().is_retryable());
@@ -230,10 +240,10 @@ mod tests {
         let mut live = Outbox::default();
         let mut in_flight = Outbox::default();
         in_flight.queue_stat(&doc(1), stat(1));
-        in_flight.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 1 });
-        in_flight.queue_progress(ProgressUpdate { document: doc(2), percentage: 0.1, page: 1 });
+        in_flight.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 1, xpointer: None });
+        in_flight.queue_progress(ProgressUpdate { document: doc(2), percentage: 0.1, page: 1, xpointer: None });
         live.queue_stat(&doc(1), stat(2));
-        live.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.2, page: 2 });
+        live.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.2, page: 2, xpointer: None });
 
         live.merge_unsent(in_flight);
         let mut backend = MemoryBackend::default();
@@ -248,7 +258,7 @@ mod tests {
     fn round_trips_through_json() {
         let mut outbox = Outbox::default();
         outbox.queue_stat(&doc(1), stat(3));
-        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 3 });
+        outbox.queue_progress(ProgressUpdate { document: doc(1), percentage: 0.1, page: 3, xpointer: None });
         let json = serde_json::to_string(&outbox).unwrap();
         assert_eq!(serde_json::from_str::<Outbox>(&json).unwrap(), outbox);
     }

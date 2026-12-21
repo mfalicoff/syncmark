@@ -147,7 +147,12 @@ pin rises through the other buttons' bands.
 | **Sync** (hold 1 s: next book slot) | **Confirm** (front) |
 | **Pairing**: hold Up + Down 5 s | **Right + Side Up** (or Left + Side Down) |
 | Switch off | hold **Power** 2 s |
-| unused | Back |
+| **Jump** to the ebook's page (only while the ebook is ahead) | hold **Back** 1 s |
+
+Jump is a hold, not a press: releasing any other key on the first ladder passes through Back's
+band on the way up, and a jump moves the page. It turns the bookmark straight to the page the
+phone last reported for the ebook (`RemotePage`), logging the time on the page it leaves, as a
+page turn does. While the ebook is not ahead it does nothing (`jump: ebook not ahead`).
 
 The front buttons, from the left, are Back, Confirm, Left and Right. The side buttons are on the
 right edge, and Side Up is the upper one (CrossPoint `USER_GUIDE.md`). The core's gestures are
@@ -166,8 +171,8 @@ drivers.
 |---|---|---|
 | reset | RST low 10 ms, high 10 ms, then `12` | FreeInk; the community SDK uses 20 / 2 / 20 ms |
 | setup | `18 80`, `0C AE C7 C3 C0 80`, `01 DF 01 02`, `11 01`, `44 00 00 1F 03`, `45 DF 01 00 00`, cursor `4E 00 00` / `4F DF 01` | GxEPD2 = FreeInk; the community SDK and CircuitPython end `0C` with `40` |
-| full refresh | `3C 01`, `24` new, `26` new, `21 40 00`, `22 F7`, `20` (~1.6 s) | GxEPD2, CircuitPython |
-| partial refresh | `3C C0`, `24` new, `26` **previous**, `21 00 00`, `22 FC`, `20` (~0.5 s), then `22 83`, `20` (power off) | GxEPD2 sequence, FreeInk border |
+| full refresh | `3C 01`, `24` new, `26` new, `21 40 00`, `22 F7`, `20` (**3.9-4.1 s** measured on an X4, flashing) | GxEPD2, CircuitPython |
+| partial refresh | `3C C0`, `24` new, `26` **previous**, `21 00 00`, `22 FC`, `20`, then `22 83`, `20` (power off): **753 ms** measured, no flash | GxEPD2 sequence, FreeInk border |
 | sleep | `10 01` | GxEPD2, CircuitPython, community SDK (FreeInk uses `10 03`) |
 
 The panel's gates are reversed, so data entry `0x01` (X up, Y down) with the Y window 479..0
@@ -177,16 +182,50 @@ puts the first row sent at the top. The framebuffer is 800 x 480, 100 bytes per 
 The portrait view maps to it with CrossPoint's default 90-degree clockwise mapping,
 `native = (y, 479 - x)`. With that mapping the front buttons are at the bottom of the screen.
 
-Full or partial follows the same `RefreshPolicy` as the nRF boards: a partial per change, a full
-refresh after 5 partials and at least once a day. The first update after boot is a full one.
+The partial refresh is the controller's differential waveform (mode 2, `22 FC`) over the whole
+800 x 480 window, with RED RAM holding the image on the glass: only pixels that change are
+driven, so it does not flash. Both banks are sent in full (2 x 48 000 bytes at 16 MHz, ~50 ms);
+a smaller window would save SPI time, not refresh time.
+
+When the panel updates (`syncmark_core::refresh::RefreshPolicy`, `src/display.rs`):
+
+- **Only when the image changes.** Each view is rendered (~18 ms) and compared with the image on
+  the glass; an identical one is not drawn (`display: unchanged, no refresh`).
+- **Partial** for every change: a page turn is one partial.
+- **Full** (it flashes) at boot, after `PARTIALS_BEFORE_FULL_426` = 15 partials, and at least once
+  a day. A full refresh owed to the count waits for the next change. The 1.54" boards keep 5, as
+  their panel's spec asks.
+- **A sync is two partials**: `SYNCING` when the Sync press starts the search (searching,
+  connected and sending all read the same), then the result (`SYNCED` or `SYNC FAILED`, with the
+  ebook state), drawn when the phone's answer arrives. Titles and ebook pages that arrive during
+  the sync are drawn with the answer; the link going down after it changes nothing.
+- Nothing redraws on a timer except the daily full refresh. The battery is read at boot and at a
+  sync, and its percent is drawn with the next change.
+
+Measured on an X4 with the `serial-keys` hook (see [Tests](#tests-and-simulation)), same scripted
+input before and after: 12 page turns 3 s apart went from 10 partials + 2 full refreshes to 12
+partials; a sync went from 5 updates (4 partials and a full) to 2 partials.
 
 Layout, in portrait 480 x 800:
 
-- top: `BOOK n`, the battery percent and icon;
-- middle: `PAGE` and the page number as four 100 x 250 seven-segment digits;
-- below: the status in 3x text (`SEARCHING`, `CONNECTED`, `SYNCING`, `SYNCED`, `SYNC FAILED`,
-  `LOW BATTERY`) and `n TO SYNC` (`!` if events were dropped);
-- bottom: two help lines.
+- top: `BOOK n OF 4`, the battery percent and icon, the book's title;
+- middle: `PAGE` and the page number as four 84 x 230 seven-segment digits;
+- below: the status in 3x text (`SYNCING`, `SYNCED`, `SYNC FAILED`, `LOW BATTERY`), what to do
+  next, and `n TO SYNC` (`!` if events were dropped) or `IN SYNC WITH EBOOK`;
+- bottom: each front button's job above it, the side buttons' at the right edge.
+
+**The ebook.** After a sync the phone sends, per slot, where the ebook is as a paper page
+(`protocol::RemotePage`); the bookmark keeps it in flash (map key 24 + slot, beside the titles)
+and compares it with the slot's page on every redraw:
+
+- ebook ahead: a framed box replaces the next step, `EBOOK 63 PAGES AHEAD` and `GO TO PAGE`
+  with the ebook's page in 60 px digits, and Back is labelled `JUMP` / `hold 1 s`. Turning the
+  pages (or the jump) to it clears the box;
+- ebook on the paper page and nothing waiting to sync: a check mark and `IN SYNC WITH EBOOK`;
+- otherwise (pages turned since the sync, the ebook behind, or no ebook page known) nothing.
+
+Images: `SCREEN426_BMP=<dir> cargo test -p syncmark-display screen426_bmp -- --ignored` writes
+every state as a BMP.
 
 The pairing screen shows `PAIR PHONE`, instructions, and the 6-digit passkey as 60 x 130 digits.
 
@@ -431,8 +470,8 @@ Do these in order. Each step names what to look for in `espflash monitor --chip 
    - Hold Right: it repeats after 0.6 s.
    - Hold Confirm 1 s: `next-slot: ... slot 2`.
    - Short Confirm with no phone paired: the `NOT PAIRED` screen with the gesture for 5 s.
-   - Back: nothing.
-   - After 5 partials comes a full refresh.
+   - Hold Back 1 s: `jump: ebook not ahead ...` (no ebook page known yet).
+   - After 15 partials comes a full refresh.
 4. **State survives a reboot**: turn to page 7, wait for the log line, press the Reset button (or
    unplug, hold Power 2 s, press Power). Expect `restored: saved state (page 7 slot 2, N events,
    ...)` and the same page on screen.
@@ -446,7 +485,7 @@ Do these in order. Each step names what to look for in `espflash monitor --chip 
    - Reboot, and expect `paired phone: yes` and `ble: bonded phone restored`.
 6. **A sync reaching BookOrbit**:
    - Turn a few pages, a few seconds apart (gaps under 3 s are not counted as reading).
-   - A short Confirm press: `sync requested`, `SEARCHING`, then
+   - A short Confirm press: `sync requested`, `SYNCING`, then
      `ble: bonded phone, link encrypted`, `ble: ATT MTU 247, 21 events per frame`,
      `sync: N events, battery … mV`, `ble: sent … frames, waiting for the ack`, then `SYNCED`
      and `pending 0`.
@@ -466,9 +505,20 @@ Do these in order. Each step names what to look for in `espflash monitor --chip 
     debouncer), `esp_partition` (CSV and espflash binary, refusals), `layout::X4`;
   - `syncmark-display`: `ssd1677` (exact command stream for full and partial, RED = previous
     image, power off, BUSY timeout), `screen426` (portrait mapping bytes, digits read back,
-    passkey, status, battery, labels).
+    passkey, status, battery, labels, the ebook box and in-sync line, and how many refreshes a
+    sync and a run of page turns cost).
 - `cargo build --release` and `cargo clippy --release` here: build and clippy clean for
   `riscv32imc-unknown-none-elf`.
+- **Driving a device without pressing buttons**: `cargo build --release --features
+  serial-keys` adds a test hook (`src/serialkeys.rs`, off by default) that reads one command per
+  line from the USB serial port: `n` / `p` (next / previous page, `n12` twelve in a row), `b`
+  (next book), `j` (jump), `r<slot> <page>` (a `RemotePage` from the phone), `R<page>` then `f`
+  (a fake sync: the events the BLE task gives the app for a sync, in order and with a phone's
+  gaps, reporting the ebook at `<page>` for slot 0, without the radio), `L` / `l` (the radio
+  busy / off, nothing else). It only reads the USB-Serial-JTAG's receive FIFO registers. Open
+  the port without toggling DTR / RTS
+  (`stty -F /dev/ttyACM0 raw -echo -hupcl`, then `cat` it and `printf 'n\n' > /dev/ttyACM0`)
+  and count the `display:` lines.
 - The nRF DK / EN04 builds and their Renode suites run unchanged (`firmware/README.md`).
 - **Not simulated.** Renode's ESP32-C3 support covers neither esp-radio's BLE controller, nor
   the USB-Serial-JTAG, nor the SPI flash / MMU the way esp-storage uses them. A simulation would

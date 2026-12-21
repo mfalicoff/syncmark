@@ -37,6 +37,8 @@ mod power;
 #[path = "../../firmware/src/storage.rs"]
 mod storage;
 mod textlog;
+#[cfg(feature = "serial-keys")]
+mod serialkeys;
 
 use embassy_embedded_hal::adapter::BlockingAsync;
 use embassy_executor::Spawner;
@@ -165,6 +167,8 @@ async fn main(spawner: Spawner) {
     let power_button = Input::new(p.GPIO3, InputConfig::default().with_pull(Pull::Up));
     spawner.spawn(unwrap(buttons::task(analog, power_button), "spawn buttons"));
     spawner.spawn(unwrap(app::task(bookmark, storage, battery::Battery::new(analog)), "spawn app"));
+    #[cfg(feature = "serial-keys")]
+    spawner.spawn(unwrap(serialkeys::task(), "spawn serial-keys"));
 
     // --- BLE --------------------------------------------------------------------------------
     let connector = unwrap(BleConnector::new(p.BT, Default::default()), "ble controller");

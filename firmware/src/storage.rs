@@ -8,6 +8,8 @@
 //! - a [`MapStorage`] holding one header record (pages, slot, `page_since_s`, resets, dropped),
 //!   rewritten when it changes, and at most one bond record (the paired phone's keys,
 //!   `persist::encode_bond`) under a second key. The header layout is unchanged by pairing.
+//!   Per slot, the book's title and where its ebook is (`protocol::Title` / `RemotePage`, as
+//!   received) under their own keys.
 //!
 //! Both rotate through their pages, so every page is erased about equally often. On hardware the
 //! flash goes through `nrf-mpsl`'s `Flash`, which schedules each write and erase between radio
@@ -26,7 +28,7 @@ use sequential_storage::cache::page_states::ArrayPageStates;
 use sequential_storage::map::{MapConfig, MapStorage};
 use sequential_storage::queue::{QueueConfig, QueueStorage};
 use syncmark_core::persist::{self, BondRecord, HEADER_LEN, LogDiff, StoredLog};
-use syncmark_core::protocol::{MAX_CONTROL, Title};
+use syncmark_core::protocol::{MAX_CONTROL, RemotePage, Title};
 use syncmark_core::{Bookmark, PageEvent, SLOTS, Saved};
 
 use crate::board;
@@ -43,6 +45,8 @@ const HEADER_KEY: u8 = 1;
 const BOND_KEY: u8 = 2;
 /// One map item per slot: the book's title (`TITLE_KEY + slot`).
 const TITLE_KEY: u8 = 16;
+/// One map item per slot: where its ebook is, as a paper page (`EBOOK_KEY + slot`).
+const EBOOK_KEY: u8 = 24;
 
 pub type FlashMutex<F> = Mutex<CriticalSectionRawMutex, F>;
 type Part<F> = Partition<'static, CriticalSectionRawMutex, F>;
@@ -164,6 +168,38 @@ impl<F: MultiwriteNorFlash + 'static> Storage<F> {
         };
         if let Err(e) = result {
             warn!("storage: title write failed ({})", err(&e));
+        }
+    }
+
+    /// Where each slot's ebook was at the last sync, as a paper page (0 where not known).
+    pub async fn load_ebook_pages(&mut self) -> [u16; SLOTS] {
+        let mut pages = [0; SLOTS];
+        for (slot, page) in pages.iter_mut().enumerate() {
+            match self.map.fetch_item::<&[u8]>(&mut self.buf, &(EBOOK_KEY + slot as u8)).await {
+                Ok(Some(bytes)) => {
+                    if let Ok(saved) = RemotePage::decode(bytes) {
+                        *page = saved.page;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => warn!("storage: ebook page unreadable ({})", err(&e)),
+            }
+        }
+        pages
+    }
+
+    /// Remember a slot's ebook page (stored as its protocol message; removed when 0).
+    pub async fn save_ebook_page(&mut self, remote: &RemotePage) {
+        let key = EBOOK_KEY + remote.slot;
+        let result = if remote.page == 0 {
+            self.map.remove_item(&mut self.buf, &key).await
+        } else {
+            let mut msg = [0u8; MAX_CONTROL];
+            let bytes = remote.encode(&mut msg);
+            self.map.store_item(&mut self.buf, &key, &bytes).await
+        };
+        if let Err(e) = result {
+            warn!("storage: ebook page write failed ({})", err(&e));
         }
     }
 
